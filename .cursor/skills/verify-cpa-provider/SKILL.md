@@ -27,7 +27,7 @@ From the repo root:
 
 The helper:
 
-1. Starts `scripts/fake-cpa-server.mjs` on `127.0.0.1:0` with four fixture models and a request log.
+1. Starts `scripts/fake-cpa-server.mjs` on `127.0.0.1:0` with four fixture models, their `/v1beta/models` entries, and a request log.
 2. Starts `pi` in tmux at 160x50, with the run's `HOME`, the fake base URL, and `CLIPROXYAPI_API_KEY=verify-key`.
 3. Loads this repo with `-e <repo>`, disables other extensions/MCP/skills/context files, uses `--no-session`, and passes `-a` so the trust prompt never appears.
 4. Waits for the TUI prompt, for model discovery to write the CPA snapshot, and then prints the run paths.
@@ -131,7 +131,7 @@ All helpers live in `.cursor/skills/verify-cpa-provider/scripts/` and are execut
 | `cpa-verify list-models [search] [name]` | Run `pi --list-models` in the run environment. |
 | `cpa-verify chat <model> <prompt> [name]` | Run `pi -p` and print the matching upstream requests. |
 | `cpa-verify requests [n]` | Summarize the last `n` upstream requests. |
-| `cpa-verify catalog <show\|reset\|set\|add\|fail> [arg]` | Inspect or mutate the fake catalog. |
+| `cpa-verify catalog <show\|reset\|set\|add\|fail\|limits-fail> [arg]` | Inspect or mutate the fake catalog. Catalog entries may carry `/v1beta/models` limit fields; `limits-fail` forces an HTTP status on `/v1beta/models`. |
 | `cpa-verify config <show\|write\|clear> [file]` | Manage the run's project config at `work/.pi/pi-cliproxyapi-provider/config.json`. |
 | `cpa-verify settings <show\|clear>` | Inspect or clear the run's provider settings. |
 | `cpa-verify env` | Print the active run environment. |

@@ -143,7 +143,7 @@ function providerSettingsItems(
     {
       id: "gpt56ContextWindow",
       label: "Codex GPT context window",
-      description: "canonical advertises 272000 tokens; full uses the models.dev limit.",
+      description: "Applies when CLIProxyAPI reports no limit. canonical advertises 272000 tokens; full uses the models.dev limit.",
       currentValue: settings.gpt56ContextWindow,
       values: ["canonical", "full"],
     },

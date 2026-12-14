@@ -350,8 +350,13 @@ cmd_catalog() {
       curl -fsS -X PUT -H 'content-type: application/json' -d "{\"status\":$2}" "$base/__verify/models-status"
       echo
       ;;
+    limits-fail)
+      [ $# -ge 2 ] || fail "usage: cpa-verify catalog limits-fail <http-status>"
+      curl -fsS -X PUT -H 'content-type: application/json' -d "{\"status\":$2}" "$base/__verify/limits-status"
+      echo
+      ;;
     *)
-      fail "usage: cpa-verify catalog <show|reset|set|add|fail>"
+      fail "usage: cpa-verify catalog <show|reset|set|add|fail|limits-fail>"
       ;;
   esac
 }
@@ -427,7 +432,7 @@ usage: cpa-verify <command> [args]
   list-models [search] [name] run pi --list-models non-interactively
   chat <model> <prompt> [name] run pi -p non-interactively and print the upstream request
   requests [n]                summarize the last n upstream requests
-  catalog <show|reset|set|add|fail> [arg]
+  catalog <show|reset|set|add|fail|limits-fail> [arg]
   config <show|write|clear> [file]
   settings <show|clear>       inspect or clear provider settings.json
   env                         print the active run environment

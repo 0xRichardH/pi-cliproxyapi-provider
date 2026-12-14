@@ -1,6 +1,6 @@
 # pi-cliproxyapi-provider
 
-`pi-cliproxyapi-provider` registers one [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) instance as a pi model provider. It discovers models from CLIProxyAPI's OpenAI-compatible `/v1/models` endpoint and enriches them with provider-specific metadata from [models.dev](https://models.dev/). Mixed catalogs use OpenAI Completions by default, while Codex GPT models (`gpt-5.3-codex` and later, including GPT-6) use the Responses API so pi can read their usage data, and Claude models use the Anthropic Messages API so signed thinking blocks and per-turn thinking effort survive a multi-turn conversation. Canonical `/v1/models` owners such as `openai` select the matching provider metadata; aliases can override that selection when a proxy routes billing differently.
+`pi-cliproxyapi-provider` registers one [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) instance as a pi model provider. It discovers models from CLIProxyAPI's OpenAI-compatible `/v1/models` endpoint, reads each model's context window, output limit, and image support from CLIProxyAPI's Gemini-format `/v1beta/models` endpoint, and fills in the rest with provider-specific metadata from [models.dev](https://models.dev/). Mixed catalogs use OpenAI Completions by default, while Codex GPT models (`gpt-5.3-codex` and later, including GPT-6) use the Responses API so pi can read their usage data, and Claude models use the Anthropic Messages API so signed thinking blocks and per-turn thinking effort survive a multi-turn conversation. Canonical `/v1/models` owners such as `openai` select the matching provider metadata; aliases can override that selection when a proxy routes billing differently.
 
 ## Install
 
@@ -77,9 +77,21 @@ Set `CLIPROXYAPI_METADATA_FALLBACK_PROVIDER=none` to disable unresolved-model me
 
 Project config supports `metadataFallbackProvider`, metadata aliases, and bounded per-model overrides. Set `metadataFallbackProvider` to `null` or `"none"` to disable fallback. Connection and auth settings such as `baseUrl`, `providerName`, `authRequired`, `authHeader`, and `headers` must be set in global config or environment variables.
 
+### Model limits from CLIProxyAPI
+
+During discovery the provider also calls `GET <root>/v1beta/models`, where `<root>` is the base URL without `/v1`. It sends the same headers and API key as `/v1/models`. For each model the response lists, CLIProxyAPI's values win:
+
+| CLIProxyAPI field | Pi model field |
+| --- | --- |
+| `inputTokenLimit` | `contextWindow` |
+| `outputTokenLimit` | `maxTokens` |
+| `supportedInputModalities` | `input` (`text` and `image` when it lists `image`, otherwise `text`) |
+
+The precedence per model is `modelOverrides`, then CLIProxyAPI's values, then the Codex table below, models.dev, and Pi defaults. Only positive integers are used. If the request fails or the response is not a valid model list, discovery still succeeds and the provider keeps the last limits it read.
+
 ### Codex GPT context window
 
-The provider advertises a conservative context window for the models CLIProxyAPI serves from Codex OAuth credentials, so compaction behavior matches Pi's native definitions and no assumption is made that every CLIProxyAPI route enables the provider's full long-context limit:
+When CLIProxyAPI reports no context window for a model, the provider advertises a conservative context window for the models CLIProxyAPI serves from Codex OAuth credentials, so compaction behavior matches Pi's native definitions and no assumption is made that every CLIProxyAPI route enables the provider's full long-context limit:
 
 | Models | Default context window |
 | --- | --- |
@@ -106,6 +118,8 @@ The same setting can be placed in project `.pi/settings.json`; project settings 
 
 - `"canonical"` (default): advertise `272000` tokens and compact at Pi's conservative boundary.
 - `"full"`: advertise the models.dev context limit, allowing Pi to retain substantially more history before compaction.
+
+Neither mode changes a context window that CLIProxyAPI reports on `/v1beta/models`; that value wins in both modes.
 
 Use `"full"` only when the selected CLIProxyAPI route and upstream account actually support that limit. Requests above `272000` input tokens also use the higher models.dev context-pricing tier where one is defined.
 
@@ -222,6 +236,7 @@ Saving writes the project config and reloads Pi. Project overrides take preceden
 
 ```text
 CPA /v1/models:      local snapshot at startup, then a background refresh
+CPA /v1beta/models:  model limits, refreshed together with /v1/models
 models.dev metadata: persistent local snapshot, refreshed manually
 ```
 
