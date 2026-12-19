@@ -1,4 +1,4 @@
-import type { CpaModel } from "./cpa.ts";
+import type { CpaModel, CpaModelLimitsById } from "./cpa.ts";
 import { findMetadataMatch, type MetadataMatchMethod } from "./matching.ts";
 import { codexContextWindow, getModelApiOverride, type ModelApiContext } from "./model-api.ts";
 import { getModelCapabilityOverrides } from "./model-capabilities.ts";
@@ -135,6 +135,20 @@ function emptyMatchMethods(): Record<MetadataMatchMethod, number> {
   };
 }
 
+function applyProxyLimits(
+  model: ProviderModelConfigLike,
+  limitsById: CpaModelLimitsById,
+): ProviderModelConfigLike {
+  const limits = limitsById[model.id];
+  if (!limits) return model;
+  return {
+    ...model,
+    ...(limits.contextWindow !== undefined ? { contextWindow: limits.contextWindow } : {}),
+    ...(limits.maxTokens !== undefined ? { maxTokens: limits.maxTokens } : {}),
+    ...(limits.input !== undefined ? { input: [...limits.input] } : {}),
+  };
+}
+
 function applyModelOverride(
   model: ProviderModelConfigLike,
   overrides: ProviderModelOverrides,
@@ -160,6 +174,7 @@ export function buildProviderModels(
   gpt56ContextWindow: Gpt56ContextWindowMode = "canonical",
   overrides: ProviderModelOverrides = {},
   metadataFallbackProvider: string | null = "openrouter",
+  proxyLimits: CpaModelLimitsById = {},
 ): BuildProviderModelsResult {
   const matchMethods = emptyMatchMethods();
   const unmatchedModelIds: string[] = [];
@@ -169,13 +184,13 @@ export function buildProviderModels(
     const match = findMetadataMatch(cpaModel, catalog, aliases, metadataFallbackProvider);
     if (!match) {
       unmatchedModelIds.push(cpaModel.id);
-      return applyModelOverride(defaultModel(cpaModel, gpt56ContextWindow), overrides);
+      return applyModelOverride(applyProxyLimits(defaultModel(cpaModel, gpt56ContextWindow), proxyLimits), overrides);
     }
 
     enriched += 1;
     matchMethods[match.method] += 1;
     return applyModelOverride(
-      modelFromMetadata(cpaModel, match.metadata, catalog, gpt56ContextWindow),
+      applyProxyLimits(modelFromMetadata(cpaModel, match.metadata, catalog, gpt56ContextWindow), proxyLimits),
       overrides,
     );
   });

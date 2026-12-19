@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseCpaModelsResponse, modelsEndpoint, fetchCpaModels } from "../src/cpa.ts";
+import { parseCpaModelsResponse, modelsEndpoint, fetchCpaModels, modelLimitsEndpoint, parseCpaModelLimitsResponse } from "../src/cpa.ts";
 
 test("builds the OpenAI-compatible models endpoint from a /v1 base URL", () => {
   assert.equal(modelsEndpoint("http://localhost:8317/v1"), "http://localhost:8317/v1/models");
@@ -54,4 +54,27 @@ test("aborts CPA model discovery when response body parsing stalls", async () =>
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("derives the Gemini-format limits endpoint from a /v1 base URL", () => {
+  assert.equal(modelLimitsEndpoint("http://127.0.0.1:8317/v1"), "http://127.0.0.1:8317/v1beta/models");
+  assert.equal(modelLimitsEndpoint("http://127.0.0.1:8317/v1/"), "http://127.0.0.1:8317/v1beta/models");
+});
+
+test("parses /v1beta/models limits and keeps only positive integers", () => {
+  const limits = parseCpaModelLimitsResponse({
+    models: [
+      { name: "models/gpt-6.3-astra", inputTokenLimit: 272000, outputTokenLimit: 128000, supportedInputModalities: ["TEXT", "IMAGE", "AUDIO"] },
+      { name: "models/acme/claude-opus-5-5", inputTokenLimit: 1000000, outputTokenLimit: 0, supportedInputModalities: ["text"] },
+      { name: "models/broken", inputTokenLimit: 1.5, outputTokenLimit: "128000" },
+      { name: "models/gpt-image-2" },
+      { inputTokenLimit: 1 },
+    ],
+  });
+
+  assert.deepEqual(limits, {
+    "gpt-6.3-astra": { contextWindow: 272000, maxTokens: 128000, input: ["text", "image"] },
+    "acme/claude-opus-5-5": { contextWindow: 1000000, input: ["text"] },
+  });
+  assert.throws(() => parseCpaModelLimitsResponse({ data: [] }), /models array/);
 });

@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ProviderCatalog } from "../src/catalog.ts";
-import { cpaModelsCachePath, modelsDevCachePath } from "../src/discovery.ts";
+import { cpaModelLimitsCachePath, cpaModelsCachePath, modelsDevCachePath } from "../src/discovery.ts";
 import { writeCache } from "../src/cache.ts";
 import type { CpaProviderConfig } from "../src/types.ts";
 
@@ -229,7 +229,7 @@ test("refresh deduplicates concurrent requests", async () => {
         instance.refresh("models", "background", keyFn, new AbortController().signal),
         instance.refresh("models", "background", keyFn, new AbortController().signal),
       ]);
-      assert.equal(fetches, 1);
+      assert.equal(fetches, 2);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -259,7 +259,7 @@ test("deduplicated callers can abort without cancelling the shared refresh", asy
       await assert.rejects(second, (error) => error === reason);
       const result = await first;
       assert.equal(result.models.updated, true);
-      assert.equal(fetches, 1);
+      assert.equal(fetches, 2);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -288,5 +288,75 @@ test("refresh propagates the initiating caller's cancellation reason", async () 
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+test("refresh reads proxy limits from /v1beta/models and persists them", async () => {
+  await withTempHome(async (_home, fallback) => {
+    const instance = catalog(fallback);
+    await instance.load();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      if (String(url) === "http://cliproxyapi.test/v1beta/models") {
+        return new Response(JSON.stringify({
+          models: [{ name: "models/gpt-6.2-sol", inputTokenLimit: 500000, outputTokenLimit: 128000 }],
+        }), { status: 200 });
+      }
+      assert.equal(String(url), "http://cliproxyapi.test/v1/models");
+      return new Response(JSON.stringify({ data: [{ id: "gpt-6.2-sol", owned_by: "openai" }] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const result = await instance.refresh("models", "manual");
+      assert.equal(result.models.error, undefined);
+      assert.equal(result.snapshot.built.models[0].contextWindow, 500000);
+      assert.equal(result.snapshot.built.models[0].maxTokens, 128000);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    const reloaded = await catalog(fallback).load();
+    assert.deepEqual(reloaded.cpaLimits, { "gpt-6.2-sol": { contextWindow: 500000, maxTokens: 128000 } });
+    assert.equal(reloaded.built.models[0].contextWindow, 500000);
+  });
+});
+
+test("a failing /v1beta/models keeps discovery working and retains the last proxy limits", async () => {
+  await withTempHome(async (_home, fallback) => {
+    await writeCache(cpaModelsCachePath(config), [{ id: "gpt-6.2-sol", owned_by: "openai" }]);
+    await writeCache(cpaModelLimitsCachePath(config), { "gpt-6.2-sol": { contextWindow: 500000 } });
+    const instance = catalog(fallback);
+    await instance.load();
+    const originalFetch = globalThis.fetch;
+    const limitsResponses = [
+      new Response("not found", { status: 404, statusText: "Not Found" }),
+      new Response(JSON.stringify({ data: [] }), { status: 200 }),
+    ];
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      if (String(url).endsWith("/v1beta/models")) return limitsResponses.shift();
+      return new Response(JSON.stringify({ data: [{ id: "gpt-6.2-sol", owned_by: "openai" }, { id: "fresh" }] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const result = await instance.refresh("models", "manual");
+        assert.equal(result.models.error, undefined);
+        assert.equal(result.models.updated, true);
+        assert.deepEqual(result.snapshot.cpaModels.map((model) => model.id), ["fresh", "gpt-6.2-sol"]);
+        assert.equal(result.snapshot.built.models[1].contextWindow, 500000);
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
+test("caches without a proxy limits snapshot fall back to the Codex table", async () => {
+  await withTempHome(async (_home, fallback) => {
+    await writeCache(cpaModelsCachePath(config), [{ id: "gpt-6.2-sol", owned_by: "openai" }]);
+
+    const snapshot = await catalog(fallback).load();
+
+    assert.deepEqual(snapshot.cpaLimits, {});
+    assert.equal(snapshot.cpaLimitsUpdatedAt, undefined);
+    assert.equal(snapshot.built.models[0].contextWindow, 272000);
   });
 });
