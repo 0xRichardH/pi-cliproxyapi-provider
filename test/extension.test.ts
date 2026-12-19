@@ -24,8 +24,12 @@ test("extension registers provider with refreshModels capability", async () => {
 
   try {
     process.env.HOME = home;
+    const requestedUrls: string[] = [];
     globalThis.fetch = (async (url: string | URL | Request) => {
-      assert.equal(String(url), "http://localhost:8317/v1/models");
+      requestedUrls.push(String(url));
+      if (String(url).endsWith("?client_version=pi")) {
+        return new Response(JSON.stringify({ models: [{ slug: "fresh-model" }] }), { status: 200 });
+      }
       return new Response(JSON.stringify({ data: [{ id: "fresh-model" }] }), { status: 200 });
     }) as typeof fetch;
 
@@ -46,6 +50,10 @@ test("extension registers provider with refreshModels capability", async () => {
         signal: new AbortController().signal,
         publish: async () => true,
       });
+      assert.deepEqual(requestedUrls, [
+        "http://localhost:8317/v1/models",
+        "http://localhost:8317/v1/models?client_version=pi",
+      ]);
       assert.equal(refreshed[0].id, "fresh-model");
       assert.equal(refreshed[0].compat?.supportsStrictMode, false);
       assert.equal(providers.length, 1);

@@ -16,6 +16,29 @@ const DEFAULT_MODELS = [
 let models = structuredClone(DEFAULT_MODELS);
 let modelsStatus = 200;
 
+const CLIENT_CAPABILITY_FIELDS = [
+  "supported_reasoning_levels",
+  "default_reasoning_level",
+  "context_window",
+  "max_context_window",
+  "max_tokens",
+  "input_modalities",
+];
+
+function pickClientCapabilities(entry) {
+  return Object.fromEntries(
+    CLIENT_CAPABILITY_FIELDS
+      .filter((field) => entry[field] !== undefined)
+      .map((field) => [field, entry[field]]),
+  );
+}
+
+function openAiModel(model) {
+  return Object.fromEntries(
+    Object.entries(model).filter(([field]) => !CLIENT_CAPABILITY_FIELDS.includes(field)),
+  );
+}
+
 function record(entry) {
   if (!logPath) return;
   fs.appendFileSync(logPath, `${JSON.stringify(entry)}\n`);
@@ -43,6 +66,7 @@ function readModelsPayload(raw) {
       object: entry.object ?? "model",
       ...(typeof entry.owned_by === "string" ? { owned_by: entry.owned_by } : {}),
       ...(typeof entry.created === "number" ? { created: entry.created } : {}),
+      ...pickClientCapabilities(entry),
     };
   });
   return normalized;
@@ -157,7 +181,16 @@ const server = http.createServer((req, res) => {
           sendJson(res, modelsStatus, { error: { message: `forced status ${modelsStatus}` } });
           return;
         }
-        sendJson(res, 200, { object: "list", data: models });
+        if (url.searchParams.has("client_version")) {
+          sendJson(res, 200, {
+            models: models.map((model) => ({
+              slug: model.id,
+              ...pickClientCapabilities(model),
+            })),
+          });
+          return;
+        }
+        sendJson(res, 200, { object: "list", data: models.map(openAiModel) });
         return;
       }
       if (req.method === "POST" && url.pathname === "/v1/chat/completions") {

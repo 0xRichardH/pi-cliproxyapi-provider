@@ -156,16 +156,22 @@ test("background refresh updates CPA models while retaining metadata", async () 
     const instance = catalog(fallback);
     await instance.load();
     const originalFetch = globalThis.fetch;
+    const urls: string[] = [];
     globalThis.fetch = (async (url: string | URL | Request) => {
-      assert.equal(String(url), "http://cliproxyapi.test/v1/models");
+      urls.push(String(url));
+      if (String(url).endsWith("?client_version=pi")) {
+        return new Response(JSON.stringify({ models: [{ slug: "fresh", supported_reasoning_levels: [{ effort: "low" }, { effort: "xhigh" }] }] }), { status: 200 });
+      }
       return new Response(JSON.stringify({ data: [{ id: "fresh", owned_by: "openai" }] }), { status: 200 });
     }) as typeof fetch;
     try {
       const result = await instance.refresh("models", "background");
+      assert.deepEqual(urls, ["http://cliproxyapi.test/v1/models", "http://cliproxyapi.test/v1/models?client_version=pi"]);
       assert.equal(result.models.updated, true);
       assert.equal(result.models.changed, true);
       assert.deepEqual(result.snapshot.cpaModels.map((model) => model.id), ["fresh"]);
       assert.equal(result.snapshot.built.models[0].reasoning, true);
+      assert.equal(result.snapshot.built.models[0].thinkingLevelMap?.xhigh, "xhigh");
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -218,8 +224,8 @@ test("refresh deduplicates concurrent requests", async () => {
     await instance.load();
     const originalFetch = globalThis.fetch;
     let fetches = 0;
-    globalThis.fetch = (async () => {
-      fetches += 1;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      if (!String(url).includes("?")) fetches += 1;
       await new Promise((resolve) => setTimeout(resolve, 10));
       return new Response(JSON.stringify({ data: [{ id: "fresh" }] }), { status: 200 });
     }) as typeof fetch;
@@ -242,8 +248,8 @@ test("deduplicated callers can abort without cancelling the shared refresh", asy
     await instance.load();
     const originalFetch = globalThis.fetch;
     let fetches = 0;
-    globalThis.fetch = (async () => {
-      fetches += 1;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      if (!String(url).includes("?")) fetches += 1;
       await new Promise((resolve) => setTimeout(resolve, 20));
       return new Response(JSON.stringify({ data: [{ id: "fresh" }] }), { status: 200 });
     }) as typeof fetch;

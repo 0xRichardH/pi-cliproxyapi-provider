@@ -98,20 +98,20 @@ test("Pi host resolves credentials and reloads changed CPA configuration", async
     };
 
     const firstManual = await manual();
-    assert.equal(firstManual.requests.length, 1);
-    assert.equal(firstManual.requests[0], "Bearer synthetic-project-guard");
+    assert.equal(firstManual.requests.length, 2);
+    assert.deepEqual(firstManual.requests, ["Bearer synthetic-project-guard", "Bearer synthetic-project-guard"]);
     await credentials.modify("cpa", async () => ({ type: "api_key", key: "synthetic-saved" }));
     await runtime.refresh({ providers: ["cpa"], allowNetwork: true, force: true });
     assert.equal(seen.at(-1), "Bearer synthetic-saved");
     const savedManual = await manual();
-    assert.equal(savedManual.requests.length, 1);
-    assert.equal(savedManual.requests[0], "Bearer synthetic-saved");
+    assert.equal(savedManual.requests.length, 2);
+    assert.deepEqual(savedManual.requests, ["Bearer synthetic-saved", "Bearer synthetic-saved"]);
     await runtime.setRuntimeApiKey("cpa", "synthetic-runtime");
     await runtime.refresh({ providers: ["cpa"], allowNetwork: true, force: true });
     assert.equal(seen.at(-1), "Bearer synthetic-runtime");
     const runtimeManual = await manual();
-    assert.equal(runtimeManual.requests.length, 1);
-    assert.equal(runtimeManual.requests[0], "Bearer synthetic-runtime");
+    assert.equal(runtimeManual.requests.length, 2);
+    assert.deepEqual(runtimeManual.requests, ["Bearer synthetic-runtime", "Bearer synthetic-runtime"]);
     await runtime.removeRuntimeApiKey("cpa");
     await credentials.delete("cpa");
 

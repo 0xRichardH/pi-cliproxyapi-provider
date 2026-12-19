@@ -13,7 +13,7 @@ The pi registry name for the CLIProxyAPI instance, defaulting to `cpa`. Users ma
 _Avoid_: Instance name, package name
 
 **model discovery endpoint**:
-The OpenAI-compatible `GET <baseUrl>/models` endpoint on the CLIProxyAPI instance. It is the only source of available models in v1.
+The OpenAI-compatible `GET <baseUrl>/models` endpoint on the CLIProxyAPI instance, optionally paired with `GET <baseUrl>/models?client_version=pi` for per-model reasoning levels and fallback limits/modalities. It is the only source of available models in v1.
 _Avoid_: Management API, config API
 
 **available model**:
@@ -21,7 +21,7 @@ A model ID returned by the model discovery endpoint. The package registers every
 _Avoid_: Supported model, known model
 
 **model metadata**:
-Capability, limit, modality, and cost facts about a model. The package gets model metadata from models.dev and explicit config, not from CLIProxyAPI discovery.
+Capability, limit, modality, and cost facts about a model. The package gets model metadata from CLIProxyAPI's client-versioned discovery metadata, models.dev, and explicit config.
 _Avoid_: Model config, model data
 
 **metadata alias**:

@@ -1,5 +1,14 @@
 import type { ThinkingLevel, ThinkingLevelMap } from "@earendil-works/pi-ai";
-import { getModelApiOverride, isGpt53CodexModel, isGpt53CodexSparkModel, isGpt54OrGpt55Model, isGpt6Model, isProModel } from "./model-api.ts";
+import type { CpaModel } from "./cpa.ts";
+import {
+  getModelApiOverride,
+  isGeminiModel,
+  isGpt53CodexModel,
+  isGpt53CodexSparkModel,
+  isGpt54OrGpt55Model,
+  isGpt6Model,
+  isProModel,
+} from "./model-api.ts";
 import type { ModelsDevCatalog, ModelsDevMetadata } from "./types.ts";
 
 export interface ModelCapabilityContext {
@@ -7,6 +16,7 @@ export interface ModelCapabilityContext {
   metadataModelId?: string;
   metadata?: ModelsDevMetadata;
   catalog?: ModelsDevCatalog;
+  cpaModel?: CpaModel;
 }
 
 export interface ModelCapabilityOverrides {
@@ -103,6 +113,22 @@ function thinkingLevelMapFromReasoningOptions(metadata: ModelsDevMetadata | unde
   return map;
 }
 
+function capabilitiesFromSupportedReasoningLevels(
+  levels: readonly string[] | undefined,
+): ModelCapabilityOverrides {
+  if (!Array.isArray(levels) || levels.length === 0) return {};
+  const accepted = new Set(levels);
+  if (!PI_EFFORT_LEVELS.some((level) => accepted.has(level))) return {};
+  const map: ThinkingLevelMap = {
+    off: accepted.has("none") ? "none" : null,
+  };
+  for (const level of PI_EFFORT_LEVELS) map[level] = accepted.has(level) ? level : null;
+  return {
+    reasoning: true,
+    thinkingLevelMap: map,
+  };
+}
+
 const MODEL_CAPABILITY_RULES: readonly ModelCapabilityRule[] = [
   {
     matches: (context) => includesModelFamily(context, "gpt-5.6"),
@@ -138,11 +164,15 @@ const MODEL_CAPABILITY_RULES: readonly ModelCapabilityRule[] = [
     }),
   },
   {
-    matches: (context) => getModelApiOverride(context) === "anthropic-messages",
+    matches: (context) => getModelApiOverride(context) === "anthropic-messages" || isGeminiModel(context),
     overrides: (context) => {
       const thinkingLevelMap = thinkingLevelMapFromReasoningOptions(reasoningMetadata(context));
       return thinkingLevelMap ? { thinkingLevelMap } : {};
     },
+  },
+  {
+    matches: (context) => Array.isArray(context.cpaModel?.supported_reasoning_levels),
+    overrides: (context) => capabilitiesFromSupportedReasoningLevels(context.cpaModel?.supported_reasoning_levels),
   },
 ];
 

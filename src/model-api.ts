@@ -17,6 +17,7 @@ const GPT_5_6_MODEL = /^gpt-5\.6(?:-|$)/;
 const GPT_6_1_MODEL = /^gpt-6\.1(?:-|$)/;
 const GPT_6_MODEL = /^gpt-6(?:\.\d+)?(?:-|$)/;
 const CLAUDE_MODEL = /^claude(?:-|$)/;
+const GEMINI_MODEL = /^gemini(?:-|$)/;
 
 /**
  * Pi's conservative context windows for the Codex Responses families, taken
@@ -94,6 +95,10 @@ export function codexContextWindow(context: ModelApiContext): number | undefined
 
 export function isClaudeModel(context: ModelApiContext): boolean {
   return matchesModelId(context, CLAUDE_MODEL);
+}
+
+export function isGeminiModel(context: ModelApiContext): boolean {
+  return matchesModelId(context, GEMINI_MODEL);
 }
 
 /**
