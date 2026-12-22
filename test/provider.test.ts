@@ -419,7 +419,15 @@ test("applies bounded user overrides without changing forced model API selection
   assert.equal(result.models[0].thinkingLevelMap?.max, "max");
 });
 
-test("proxy limits win over the Codex table and models.dev, and overrides win over proxy limits", () => {
+test("canonical Codex windows cap route limits while full mode uses the route limit", () => {
+  const routes = [{ id: "gpt-5.6-luna" }, { id: "gpt-5.5" }];
+  const limits = { "gpt-5.6-luna": { contextWindow: 921000 }, "gpt-5.5": { contextWindow: 128000 } };
+  const windows = (mode: "canonical" | "full") => buildProviderModels(routes, {}, {}, mode, {}, null, limits).models.map(m => m.contextWindow);
+  assert.deepEqual(windows("canonical"), [272000, 128000]);
+  assert.deepEqual(windows("full"), [921000, 128000]);
+});
+
+test("proxy limits win over generic fallbacks and overrides win over proxy limits", () => {
   const solCatalog = {
     "openai/gpt-6.2-sol": {
       id: "openai/gpt-6.2-sol",

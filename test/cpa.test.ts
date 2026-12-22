@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseCpaModelsResponse, modelsEndpoint, fetchCpaModels, modelLimitsEndpoint, parseCpaModelLimitsResponse } from "../src/cpa.ts";
+import { parseCpaModelsResponse, modelsEndpoint, fetchCpaModels, fetchCpaModelLimits, modelLimitsEndpoint, parseCpaModelLimitsResponse } from "../src/cpa.ts";
 
 test("builds the OpenAI-compatible models endpoint from a /v1 base URL", () => {
   assert.equal(modelsEndpoint("http://localhost:8317/v1"), "http://localhost:8317/v1/models");
@@ -57,8 +57,29 @@ test("aborts CPA model discovery when response body parsing stalls", async () =>
 });
 
 test("derives the Gemini-format limits endpoint from a /v1 base URL", () => {
+  assert.equal(modelLimitsEndpoint("https://v1"), "https://v1/v1beta/models");
+  assert.equal(modelLimitsEndpoint("https://proxy.test:8443/acme/v1/?tenant=a"), "https://proxy.test:8443/acme/v1beta/models?tenant=a");
   assert.equal(modelLimitsEndpoint("http://127.0.0.1:8317/v1"), "http://127.0.0.1:8317/v1beta/models");
   assert.equal(modelLimitsEndpoint("http://127.0.0.1:8317/v1/"), "http://127.0.0.1:8317/v1beta/models");
+});
+
+test("discovery follows same-origin redirects without sending credentials to another origin", async () => {
+  const original = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = (async (url, init) => {
+    requests.push(String(url));
+    assert.equal(init?.redirect, "manual");
+    assert.equal(new Headers(init?.headers).get("x-api-key"), "fixture");
+    return new Response(null, { status: 302, headers: { location: requests.length % 2 ? "/next" : "https://other.test/" } });
+  }) as typeof fetch;
+  try {
+    for (const discover of [fetchCpaModelLimits, fetchCpaModels]) {
+      await assert.rejects(discover("https://proxy.test/v1", { "x-api-key": "fixture" }), /origin/);
+    }
+    assert.deepEqual(requests, ["https://proxy.test/v1beta/models", "https://proxy.test/next", "https://proxy.test/v1/models", "https://proxy.test/next"]);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 test("parses /v1beta/models limits and keeps only positive integers", () => {
@@ -77,4 +98,7 @@ test("parses /v1beta/models limits and keeps only positive integers", () => {
     "acme/claude-opus-5-5": { contextWindow: 1000000, input: ["text"] },
   });
   assert.throws(() => parseCpaModelLimitsResponse({ data: [] }), /models array/);
+  assert.throws(() => parseCpaModelLimitsResponse({ models: [null, {}] }), /invalid/);
+  assert.throws(() => parseCpaModelLimitsResponse({ models: [{ name: "models/x", inputTokenLimit: "bad" }] }), /invalid/);
+  assert.deepEqual(parseCpaModelLimitsResponse({ models: [{ name: "models/image" }] }), {});
 });
