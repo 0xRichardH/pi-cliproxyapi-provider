@@ -168,7 +168,6 @@ export class ProviderCatalog {
     const metadataResult: SourceRefreshResult = { attempted: target !== "models" && this.options.config.modelsDevEnabled, updated: false, changed: false };
 
     if (models.attempted) {
-      let limitsRequest: Promise<CacheEnvelope<CpaModelLimitsById> | undefined> = Promise.resolve(undefined);
       try {
         const requiresKey = this.options.config.authRequired && this.options.config.authHeader;
         const apiKey = requiresKey ? await getDiscoveryApiKey?.() : undefined;
@@ -177,27 +176,34 @@ export class ProviderCatalog {
         }
         const headers = discoveryHeaders(this.options.config, apiKey);
         const timeoutMs = mode === "background" ? this.options.backgroundTimeoutMs ?? 2_000 : this.options.manualTimeoutMs ?? 10_000;
-        limitsRequest = this.refreshCpaLimits(headers, timeoutMs, signal);
+        const limitsRequest = fetchCpaModelLimits(this.options.config.baseUrl, headers, timeoutMs, signal).catch(() => undefined);
         const fresh = await fetchCpaModels(this.options.config.baseUrl, headers, timeoutMs, signal);
         if (mode === "background" && current.cpaModels.length > 0 && fresh.length === 0) {
           throw new Error("CPA automatic discovery returned no models; retained the last successful snapshot");
         }
+        const limits = await limitsRequest;
+        signal?.throwIfAborted();
         const freshUpdatedAt = Date.now();
-        const changed = !sameJson(current.cpaModels, fresh);
         await (this.options.writeSnapshot ?? writeCache)(cpaModelsCachePath(this.options.config), fresh, freshUpdatedAt);
         sources.cpaModels = fresh;
         sources.cpaUpdatedAt = freshUpdatedAt;
-        models.changed = changed;
+        models.changed = !sameJson(current.cpaModels, fresh);
         models.updated = true;
+        signal?.throwIfAborted();
+        if (limits) {
+          try {
+            const limitsUpdatedAt = Date.now();
+            await (this.options.writeSnapshot ?? writeCache)(cpaModelLimitsCachePath(this.options.config), limits, limitsUpdatedAt);
+            sources.cpaLimits = limits;
+            sources.cpaLimitsUpdatedAt = limitsUpdatedAt;
+            models.changed ||= !sameJson(current.cpaLimits, limits);
+          } catch (error) {
+            if (signal?.aborted) throw signal.reason ?? error;
+          }
+        }
       } catch (error) {
         if (signal?.aborted) throw signal.reason ?? error;
         models.error = error;
-      }
-      const limits = await limitsRequest;
-      if (limits) {
-        models.changed ||= !sameJson(current.cpaLimits, limits.data);
-        sources.cpaLimits = limits.data;
-        sources.cpaLimitsUpdatedAt = limits.fetchedAt;
       }
     }
 
@@ -220,21 +226,6 @@ export class ProviderCatalog {
 
     const snapshot = this.setSnapshot(sources);
     return { snapshot, models, metadata: metadataResult };
-  }
-
-  private async refreshCpaLimits(
-    headers: Record<string, string>,
-    timeoutMs: number,
-    signal?: AbortSignal,
-  ): Promise<CacheEnvelope<CpaModelLimitsById> | undefined> {
-    try {
-      const data = await fetchCpaModelLimits(this.options.config.baseUrl, headers, timeoutMs, signal);
-      const fetchedAt = Date.now();
-      await (this.options.writeSnapshot ?? writeCache)(cpaModelLimitsCachePath(this.options.config), data, fetchedAt);
-      return { fetchedAt, data };
-    } catch {
-      return undefined;
-    }
   }
 
   private async loadMetadata(): Promise<{ data: ModelsDevCatalog; fetchedAt?: number; source: MetadataSource }> {
