@@ -75,13 +75,21 @@ function detailItems(model: ProviderModelConfigLike, override: ProviderModelOver
   ];
 }
 
+function formattedThinkingMap(model: ProviderModelConfigLike): string {
+  if (!model.thinkingLevelMap) return "none";
+  const enabled = Object.entries(model.thinkingLevelMap)
+    .filter(([, value]) => value !== null && value !== undefined)
+    .map(([level]) => level);
+  return enabled.length > 0 ? enabled.join(", ") : "none";
+}
+
 function details(model: ProviderModelConfigLike): string[] {
   return [
     `Name: ${model.name}`,
     `API: ${model.api ?? "openai-completions (provider default)"}`,
     `Input: ${model.input.join(", ")}`,
     `Cost: in ${model.cost.input}, out ${model.cost.output}, cache read ${model.cost.cacheRead}, cache write ${model.cost.cacheWrite}`,
-    `Thinking map: ${model.thinkingLevelMap ? Object.keys(model.thinkingLevelMap).join(", ") : "none"}`,
+    `Thinking map: ${formattedThinkingMap(model)}`,
     `Other compat: ${formattedOtherCompat(model)}`,
   ];
 }

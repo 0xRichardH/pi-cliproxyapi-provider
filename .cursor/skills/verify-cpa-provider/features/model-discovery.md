@@ -25,7 +25,7 @@ Preconditions:
 - `cpa-verify doctor` passes.
 - The run has no project config, so the baseline fixtures are unmodified.
 
-- **Startup discovery.** Confirm the provider asked the upstream for models. Run `cpa-verify requests 20`. The TUI startup requests are `GET /v1/models auth=Bearer verify-key` and `GET /v1beta/models auth=Bearer verify-key`.
+- **Startup discovery.** Confirm the provider asked the upstream for models. Run `cpa-verify requests 20`. The TUI startup requests are `GET /v1/models auth=Bearer verify-key`, `GET /v1beta/models auth=Bearer verify-key` and `GET /v1/models?client_version=pi auth=Bearer verify-key`.
 - **List registration.** Run `cpa-verify list-models cpa discovery/list`. The table has four `cpa` rows: `claude-opus-4-6-thinking`, `gpt-5.4`, `gpt-5.5`, and `unknown-local`.
 - **Enriched metadata.** Assert the table values. `gpt-5.5` shows `272K` context, `128K` max out, thinking `yes`, images `yes`. `claude-opus-4-6-thinking` shows `1M` context and `128K` max out.
 - **Unmatched fallback.** Assert the `unknown-local` row: `128K` context, `16.4K` max out, thinking `no`, images `no`. Its ID is preserved, not renamed.

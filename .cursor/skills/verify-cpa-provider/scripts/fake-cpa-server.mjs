@@ -23,8 +23,27 @@ function pickLimits(entry) {
   return Object.fromEntries(LIMIT_FIELDS.filter((field) => entry[field] !== undefined).map((field) => [field, entry[field]]));
 }
 
+const CLIENT_CAPABILITY_FIELDS = [
+  "supported_reasoning_levels",
+  "default_reasoning_level",
+  "context_window",
+  "max_context_window",
+  "max_tokens",
+  "input_modalities",
+];
+
+function pickClientCapabilities(entry) {
+  return Object.fromEntries(
+    CLIENT_CAPABILITY_FIELDS
+      .filter((field) => entry[field] !== undefined)
+      .map((field) => [field, entry[field]]),
+  );
+}
+
 function openAiModel(model) {
-  return Object.fromEntries(Object.entries(model).filter(([field]) => !LIMIT_FIELDS.includes(field)));
+  return Object.fromEntries(
+    Object.entries(model).filter(([field]) => !CLIENT_CAPABILITY_FIELDS.includes(field) && !LIMIT_FIELDS.includes(field)),
+  );
 }
 
 function record(entry) {
@@ -54,6 +73,7 @@ function readModelsPayload(raw) {
       object: entry.object ?? "model",
       ...(typeof entry.owned_by === "string" ? { owned_by: entry.owned_by } : {}),
       ...(typeof entry.created === "number" ? { created: entry.created } : {}),
+      ...pickClientCapabilities(entry),
       ...pickLimits(entry),
     };
   });
@@ -182,6 +202,15 @@ const server = http.createServer((req, res) => {
       if (req.method === "GET" && url.pathname === "/v1/models") {
         if (modelsStatus !== 200) {
           sendJson(res, modelsStatus, { error: { message: `forced status ${modelsStatus}` } });
+          return;
+        }
+        if (url.searchParams.has("client_version")) {
+          sendJson(res, 200, {
+            models: models.map((model) => ({
+              slug: model.id,
+              ...pickClientCapabilities(model),
+            })),
+          });
           return;
         }
         sendJson(res, 200, { object: "list", data: models.map(openAiModel) });

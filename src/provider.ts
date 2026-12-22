@@ -32,8 +32,8 @@ export interface BuildProviderModelsResult {
   stats: BuildProviderModelsStats;
 }
 
-function inputFromMetadata(metadata: ModelsDevMetadata): InputModality[] {
-  const input = metadata.modalities?.input ?? [];
+function inputFromMetadata(metadata: ModelsDevMetadata, cpaModel: CpaModel): InputModality[] {
+  const input = metadata.modalities?.input ?? cpaModel.input_modalities ?? [];
   return input.includes("image") ? ["text", "image"] : ["text"];
 }
 
@@ -87,6 +87,7 @@ function modelFromMetadata(
     metadataModelId: metadata.id,
     metadata,
     catalog,
+    cpaModel,
   };
   const capabilityOverrides = getModelCapabilityOverrides(capabilityContext);
   const api = getModelApiOverride(capabilityContext);
@@ -99,10 +100,10 @@ function modelFromMetadata(
     ...(capabilityOverrides.thinkingLevelMap
       ? { thinkingLevelMap: capabilityOverrides.thinkingLevelMap }
       : {}),
-    input: limits?.input ?? inputFromMetadata(metadata),
+    input: limits?.input ?? inputFromMetadata(metadata, cpaModel),
     cost: costFromMetadata(metadata),
-    contextWindow: contextWindowForModel(capabilityContext, metadata.limit?.context, gpt56ContextWindow, limits?.contextWindow),
-    maxTokens: limits?.maxTokens ?? metadata.limit?.output ?? PI_MODEL_DEFAULTS.maxTokens,
+    contextWindow: contextWindowForModel(capabilityContext, metadata.limit?.context ?? cpaModel.context_window, gpt56ContextWindow, limits?.contextWindow),
+    maxTokens: limits?.maxTokens ?? metadata.limit?.output ?? cpaModel.max_tokens ?? PI_MODEL_DEFAULTS.maxTokens,
   };
 }
 
@@ -119,7 +120,7 @@ function defaultModel(
   gpt56ContextWindow: Gpt56ContextWindowMode,
   limits?: CpaModelLimits,
 ): ProviderModelConfigLike {
-  const modelContext = { availableModelId: cpaModel.id };
+  const modelContext = { availableModelId: cpaModel.id, cpaModel };
   const capabilityOverrides = getModelCapabilityOverrides(modelContext);
   const api = getModelApiOverride(modelContext);
 
@@ -129,8 +130,9 @@ function defaultModel(
     ...cloneModelDefaults(),
     ...capabilityOverrides,
     ...(api ? { api } : {}),
-    ...limits,
-    contextWindow: contextWindowForModel(modelContext, undefined, gpt56ContextWindow, limits?.contextWindow),
+    input: limits?.input ?? (cpaModel.input_modalities?.includes("image") ? ["text", "image"] : ["text"]),
+    maxTokens: limits?.maxTokens ?? cpaModel.max_tokens ?? PI_MODEL_DEFAULTS.maxTokens,
+    contextWindow: contextWindowForModel(modelContext, cpaModel.context_window, gpt56ContextWindow, limits?.contextWindow),
   };
 }
 

@@ -140,13 +140,14 @@ Run `/cliproxyapi config` in Pi TUI mode to edit every package-level `settings.j
 
 ## Thinking levels
 
-Claude models use the Anthropic Messages API, where Pi sends thinking effort per turn. Pi offers `xhigh` and `max` only when a model publishes a `thinkingLevelMap`, and hides every level that the map sets to `null`.
+Pi offers `xhigh` and `max` only when a model publishes a `thinkingLevelMap`, and hides every level that the map sets to `null`.
 
-CLIProxyAPI's `/v1/models` response carries no effort data, so the provider derives the map from models.dev `reasoning_options` for Claude models only. It prefers the `anthropic/` entry named by `canonical_model_id`. Listed efforts map to themselves and any Pi level the model omits maps to `null`.
+During model discovery, the provider fetches `GET <baseUrl>/models` for available IDs and owners, and sends a best-effort `GET <baseUrl>/models?client_version=pi` request for CLIProxyAPI's per-model capabilities. A failed or timed-out capability request keeps the models already discovered. Cancelling the caller still aborts discovery. When the response includes `supported_reasoning_levels` with at least one Pi effort level (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`), the provider sets `reasoning: true` and builds `thinkingLevelMap` directly from that list: `off` maps to `"none"` when `"none"` is listed and `null` otherwise, listed Pi efforts map to themselves, and unlisted Pi efforts map to `null`. A list whose only recognized level is `none` sets `reasoning: false` and maps every Pi effort to `null`. Family maps and models.dev maps do not apply. Unmatched models (such as fixed-effort aliases or custom routes) also use the gateway's `context_window` (falling back to `max_context_window`), `max_tokens`, and `input_modalities` instead of the `128000` / `16384` / text-only defaults, while models.dev continues supplying pricing, aliases, and matched limits.
 
-An entry with only effort values means thinking cannot be disabled, so `off` maps to `null`. When the entry lists a `toggle` or `budget_tokens` option, `off` stays available. A budget-only entry leaves the map unset and keeps Pi's default budget mapping.
+When a gateway does not expose `supported_reasoning_levels` (or returns an empty list for budget-only models):
 
-GPT-5.3 Codex, GPT-5.4, GPT-5.5, GPT-5.6, and GPT-6 keep their hand-written maps, mirroring Pi's native `openai` catalog.
+- Claude and Gemini models derive `thinkingLevelMap` from models.dev `reasoning_options`, preferring the canonical entry named by `canonical_model_id`. An effort-only entry maps `off` to `null`; an entry with a `toggle` or `budget_tokens` option leaves `off` available; a budget-only entry leaves the map unset and keeps Pi's default budget mapping.
+- GPT-5.3 Codex, GPT-5.4, GPT-5.5, GPT-5.6, and GPT-6 keep their hand-written maps, mirroring Pi's native `openai` catalog.
 
 ## Authenticate
 

@@ -156,16 +156,22 @@ test("background refresh updates CPA models while retaining metadata", async () 
     const instance = catalog(fallback);
     await instance.load();
     const originalFetch = globalThis.fetch;
+    const urls: string[] = [];
     globalThis.fetch = (async (url: string | URL | Request) => {
-      assert.equal(String(url), "http://cliproxyapi.test/v1/models");
+      urls.push(String(url));
+      if (String(url).endsWith("?client_version=pi")) {
+        return new Response(JSON.stringify({ models: [{ slug: "fresh", supported_reasoning_levels: [{ effort: "low" }, { effort: "xhigh" }] }] }), { status: 200 });
+      }
       return new Response(JSON.stringify({ data: [{ id: "fresh", owned_by: "openai" }] }), { status: 200 });
     }) as typeof fetch;
     try {
       const result = await instance.refresh("models", "background");
+      assert.deepEqual(urls, ["http://cliproxyapi.test/v1beta/models", "http://cliproxyapi.test/v1/models", "http://cliproxyapi.test/v1/models?client_version=pi"]);
       assert.equal(result.models.updated, true);
       assert.equal(result.models.changed, true);
       assert.deepEqual(result.snapshot.cpaModels.map((model) => model.id), ["fresh"]);
       assert.equal(result.snapshot.built.models[0].reasoning, true);
+      assert.equal(result.snapshot.built.models[0].thinkingLevelMap?.xhigh, "xhigh");
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -218,8 +224,8 @@ test("refresh deduplicates concurrent requests", async () => {
     await instance.load();
     const originalFetch = globalThis.fetch;
     let fetches = 0;
-    globalThis.fetch = (async () => {
-      fetches += 1;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      if (!String(url).includes("?")) fetches += 1;
       await new Promise((resolve) => setTimeout(resolve, 10));
       return new Response(JSON.stringify({ data: [{ id: "fresh" }] }), { status: 200 });
     }) as typeof fetch;
@@ -242,8 +248,8 @@ test("deduplicated callers can abort without cancelling the shared refresh", asy
     await instance.load();
     const originalFetch = globalThis.fetch;
     let fetches = 0;
-    globalThis.fetch = (async () => {
-      fetches += 1;
+    globalThis.fetch = (async (url: string | URL | Request) => {
+      if (!String(url).includes("?")) fetches += 1;
       await new Promise((resolve) => setTimeout(resolve, 20));
       return new Response(JSON.stringify({ data: [{ id: "fresh" }] }), { status: 200 });
     }) as typeof fetch;
@@ -302,6 +308,7 @@ test("refresh reads proxy limits from /v1beta/models and persists them", async (
           models: [{ name: "models/gpt-6.2-sol", inputTokenLimit: 500000, outputTokenLimit: 128000 }],
         }), { status: 200 });
       }
+      if (String(url).includes("client_version")) return Response.json({ models: [] });
       assert.equal(String(url), "http://cliproxyapi.test/v1/models");
       return new Response(JSON.stringify({ data: [{ id: "gpt-6.2-sol", owned_by: "openai" }] }), { status: 200 });
     }) as typeof fetch;
@@ -400,3 +407,34 @@ for (const failure of ["unavailable", "empty", "cancelled"]) {
     });
   });
 }
+
+test("only primary IDs register and route limits outrank client fallback fields across reload", async () => {
+  await withTempHome(async (_home, fallback) => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url) => {
+      if (String(url).includes("v1beta")) return Response.json({ models: [
+        { name: "models/local", inputTokenLimit: 500000, supportedInputModalities: ["text"] },
+        { name: "models/absent", inputTokenLimit: 12345 },
+      ] });
+      if (String(url).includes("client_version")) return Response.json({ models: [
+        { slug: "local", context_window: 900000, max_tokens: 32000, input_modalities: ["image"], supported_reasoning_levels: ["high"] },
+        { slug: "absent", context_window: 12345 },
+      ] });
+      return Response.json({ data: [{ id: "local" }] });
+    }) as typeof fetch;
+    try {
+      const result = await catalog(fallback).refresh("models");
+      for (const snapshot of [result.snapshot, await catalog(fallback).load()]) {
+        assert.deepEqual(snapshot.built.models.map(model => model.id), ["local"]);
+        const [model] = snapshot.built.models;
+        assert.equal(model.contextWindow, 500000);
+        assert.equal(model.maxTokens, 32000);
+        assert.deepEqual(model.input, ["text"]);
+        assert.equal(model.thinkingLevelMap?.high, "high");
+        assert.equal(model.thinkingLevelMap?.low, null);
+      }
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
