@@ -418,3 +418,327 @@ test("applies bounded user overrides without changing forced model API selection
   assert.equal(result.models[0].api, "openai-responses");
   assert.equal(result.models[0].thinkingLevelMap?.max, "max");
 });
+
+test("derives Gemini thinking level maps from models.dev effort lists when gateway levels are absent", () => {
+  const geminiCatalog: Record<string, ModelsDevMetadata> = {
+    "google/gemini-4-neon": {
+      id: "google/gemini-4-neon",
+      sourceProvider: "google",
+      name: "Gemini 4 Neon",
+      reasoning: true,
+      reasoning_options: [{ type: "effort", values: ["low", "medium", "high", "xhigh"] }],
+      modalities: { input: ["text", "image"], output: ["text"] },
+      limit: { context: 1048576, output: 65536 },
+      cost: { input: 3, output: 15, cache_read: 0.15 },
+    },
+    "openrouter/google/gemini-4-neon": {
+      id: "google/gemini-4-neon",
+      sourceProvider: "openrouter",
+      canonical_model_id: "google/gemini-4-neon",
+      name: "Gemini 4 Neon",
+      reasoning: true,
+      reasoning_options: [{ type: "effort", values: ["low", "medium", "high", "xhigh"] }],
+      modalities: { input: ["text", "image"], output: ["text"] },
+      limit: { context: 1048576, output: 65536 },
+      cost: { input: 3, output: 15, cache_read: 0.15 },
+    },
+    "google/gemini-3-flash-preview": {
+      id: "google/gemini-3-flash-preview",
+      sourceProvider: "google",
+      name: "Gemini 3 Flash Preview",
+      reasoning: true,
+      reasoning_options: [{ type: "effort", values: ["minimal", "low", "medium", "high"] }],
+      limit: { context: 1048576, output: 65536 },
+    },
+    "openrouter/google/gemini-3-flash-preview": {
+      id: "google/gemini-3-flash-preview",
+      sourceProvider: "openrouter",
+      canonical_model_id: "google/gemini-3-flash-preview",
+      name: "Gemini 3 Flash Preview",
+      reasoning: true,
+      reasoning_options: [{ type: "effort", values: ["none", "minimal", "low", "medium", "high"] }],
+      limit: { context: 1048576, output: 65536 },
+    },
+    "google/gemini-4-carbon": {
+      id: "google/gemini-4-carbon",
+      sourceProvider: "google",
+      name: "Gemini 4 Carbon",
+      reasoning: true,
+      reasoning_options: [{ type: "effort", values: ["low", "medium", "high"] }],
+      limit: { context: 1048576, output: 65536 },
+    },
+    "google/gemini-2.5-pro": {
+      id: "google/gemini-2.5-pro",
+      sourceProvider: "google",
+      name: "Gemini 2.5 Pro",
+      reasoning: true,
+      reasoning_options: [{ type: "budget_tokens" }],
+      limit: { context: 1048576, output: 65536 },
+    },
+  };
+
+  const result = buildProviderModels([
+    { id: "gemini-4-neon", owned_by: "antigravity" },
+    { id: "gemini-3-flash-preview", owned_by: "antigravity" },
+    { id: "gemini-4-carbon", owned_by: "google" },
+    { id: "gemini-2.5-pro", owned_by: "google" },
+  ], geminiCatalog, {});
+
+  assert.deepEqual(result.models[0].thinkingLevelMap, {
+    off: null,
+    minimal: null,
+    low: "low",
+    medium: "medium",
+    high: "high",
+    xhigh: "xhigh",
+    max: null,
+  });
+  assert.deepEqual(result.models[1].thinkingLevelMap, {
+    off: null,
+    minimal: "minimal",
+    low: "low",
+    medium: "medium",
+    high: "high",
+    xhigh: null,
+    max: null,
+  });
+  assert.deepEqual(result.models[2].thinkingLevelMap, {
+    off: null,
+    minimal: null,
+    low: "low",
+    medium: "medium",
+    high: "high",
+    xhigh: null,
+    max: null,
+  });
+  assert.equal(result.models[3].reasoning, true);
+  assert.equal(result.models[3].thinkingLevelMap, undefined);
+});
+
+test("uses CPA client-versioned capabilities for thinking levels and unmatched fallback metadata", () => {
+  const mixedCatalog: Record<string, ModelsDevMetadata> = {
+    "google/gemini-2.5-flash": {
+      id: "google/gemini-2.5-flash",
+      sourceProvider: "google",
+      name: "Gemini 2.5 Flash",
+      reasoning: true,
+      reasoning_options: [{ type: "toggle" }, { type: "budget_tokens" }],
+      modalities: { input: ["text", "image"], output: ["text"] },
+      limit: { context: 1048576, output: 65536 },
+      cost: { input: 0.3, output: 2.5 },
+    },
+    "openai/gpt-5.6-sol": {
+      id: "openai/gpt-5.6-sol",
+      sourceProvider: "openai",
+      name: "GPT-5.6 Sol",
+      reasoning: true,
+      limit: { context: 1050000, output: 128000 },
+      cost: { input: 5, output: 30 },
+    },
+  };
+
+  const result = buildProviderModels([
+    {
+      id: "gemini-4-neon-high",
+      owned_by: "antigravity",
+      supported_reasoning_levels: ["high"],
+      context_window: 1048576,
+      max_tokens: 262144,
+      input_modalities: ["audio", "image", "text"],
+    },
+    {
+      id: "claude-opus-5-5-low",
+      owned_by: "antigravity",
+      supported_reasoning_levels: ["low"],
+      context_window: 1000000,
+      max_tokens: 128000,
+      input_modalities: ["image"],
+    },
+    {
+      id: "gemini-nano-banana-3",
+      owned_by: "antigravity",
+      supported_reasoning_levels: ["none", "low", "medium", "high", "xhigh", "max", "ultra"],
+      context_window: 131072,
+      max_tokens: 65536,
+      input_modalities: ["image", "text"],
+    },
+    {
+      id: "gemini-2.5-flash",
+      owned_by: "google",
+      supported_reasoning_levels: [],
+      context_window: 1048576,
+      max_tokens: 65536,
+    },
+    {
+      id: "tab_flash_lite_preview",
+      owned_by: "antigravity",
+      supported_reasoning_levels: [],
+      context_window: 65536,
+      max_tokens: 8192,
+      input_modalities: ["text"],
+    },
+    {
+      id: "paper-volcano-eap",
+      owned_by: "antigravity",
+      supported_reasoning_levels: ["ultra"],
+      context_window: 262144,
+      max_tokens: 32768,
+    },
+    {
+      id: "gpt-5.6-sol",
+      owned_by: "openai",
+      supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max"],
+      context_window: 1050000,
+      max_tokens: 128000,
+    },
+  ], mixedCatalog, {}, "canonical", {
+    "gemini-4-neon-high": { maxTokens: 65536 },
+  });
+
+  const byId = new Map(result.models.map((model) => [model.id, model]));
+
+  assert.equal(byId.get("gemini-4-neon-high")?.reasoning, true);
+  assert.deepEqual(byId.get("gemini-4-neon-high")?.thinkingLevelMap, {
+    off: null,
+    minimal: null,
+    low: null,
+    medium: null,
+    high: "high",
+    xhigh: null,
+    max: null,
+  });
+  assert.equal(byId.get("gemini-4-neon-high")?.contextWindow, 1048576);
+  assert.equal(byId.get("gemini-4-neon-high")?.maxTokens, 65536);
+  assert.deepEqual(byId.get("gemini-4-neon-high")?.input, ["text", "image"]);
+
+  assert.equal(byId.get("claude-opus-5-5-low")?.api, "anthropic-messages");
+  assert.equal(byId.get("claude-opus-5-5-low")?.reasoning, true);
+  assert.deepEqual(byId.get("claude-opus-5-5-low")?.thinkingLevelMap, {
+    off: null,
+    minimal: null,
+    low: "low",
+    medium: null,
+    high: null,
+    xhigh: null,
+    max: null,
+  });
+  assert.equal(byId.get("claude-opus-5-5-low")?.contextWindow, 1000000);
+  assert.equal(byId.get("claude-opus-5-5-low")?.maxTokens, 128000);
+  assert.deepEqual(byId.get("claude-opus-5-5-low")?.input, ["text", "image"]);
+
+  assert.deepEqual(byId.get("gemini-nano-banana-3")?.thinkingLevelMap, {
+    off: "none",
+    minimal: null,
+    low: "low",
+    medium: "medium",
+    high: "high",
+    xhigh: "xhigh",
+    max: "max",
+  });
+
+  assert.equal(byId.get("gemini-2.5-flash")?.reasoning, true);
+  assert.equal(byId.get("gemini-2.5-flash")?.thinkingLevelMap, undefined);
+  assert.equal(byId.get("gemini-2.5-flash")?.cost.input, 0.3);
+
+  assert.equal(byId.get("tab_flash_lite_preview")?.reasoning, false);
+  assert.equal(byId.get("tab_flash_lite_preview")?.thinkingLevelMap, undefined);
+  assert.equal(byId.get("tab_flash_lite_preview")?.contextWindow, 65536);
+  assert.equal(byId.get("tab_flash_lite_preview")?.maxTokens, 8192);
+  assert.deepEqual(byId.get("tab_flash_lite_preview")?.input, ["text"]);
+
+  assert.equal(byId.get("paper-volcano-eap")?.thinkingLevelMap, undefined);
+  assert.equal(byId.get("paper-volcano-eap")?.contextWindow, 262144);
+
+  assert.equal(byId.get("gpt-5.6-sol")?.contextWindow, 272000);
+  assert.equal(byId.get("gpt-5.6-sol")?.thinkingLevelMap?.off, null);
+  assert.equal(byId.get("gpt-5.6-sol")?.thinkingLevelMap?.xhigh, "xhigh");
+});
+
+test("does not advertise unsupported thinking levels when the gateway lists only none", () => {
+  const noneOnlyCatalog: Record<string, ModelsDevMetadata> = {
+    "google/gemini-4-neon": {
+      id: "google/gemini-4-neon",
+      sourceProvider: "google",
+      name: "Gemini 4 Neon",
+      reasoning: true,
+      reasoning_options: [{ type: "effort", values: ["low", "medium", "high", "xhigh"] }],
+      limit: { context: 1048576, output: 65536 },
+    },
+  };
+  const result = buildProviderModels([
+    { id: "gpt-5.6-sol", owned_by: "openai", supported_reasoning_levels: ["none"] },
+    { id: "gemini-4-neon", owned_by: "google", supported_reasoning_levels: ["none", "ultra"] },
+    { id: "custom-route", owned_by: "local", supported_reasoning_levels: ["none"] },
+  ], noneOnlyCatalog, {});
+  const offOnly = {
+    off: "none",
+    minimal: null,
+    low: null,
+    medium: null,
+    high: null,
+    xhigh: null,
+    max: null,
+  };
+  for (const model of result.models) {
+    assert.equal(model.reasoning, false, model.id);
+    assert.deepEqual(model.thinkingLevelMap, offOnly, model.id);
+  }
+});
+
+test("canonical Codex windows cap route limits while full mode uses the route limit", () => {
+  const routes = [{ id: "gpt-5.6-luna" }, { id: "gpt-5.5" }];
+  const limits = { "gpt-5.6-luna": { contextWindow: 921000 }, "gpt-5.5": { contextWindow: 128000 } };
+  const windows = (mode: "canonical" | "full") => buildProviderModels(routes, {}, {}, mode, {}, null, limits).models.map(m => m.contextWindow);
+  assert.deepEqual(windows("canonical"), [272000, 128000]);
+  assert.deepEqual(windows("full"), [921000, 128000]);
+});
+
+test("proxy limits win over generic fallbacks and overrides win over proxy limits", () => {
+  const solCatalog = {
+    "openai/gpt-6.2-sol": {
+      id: "openai/gpt-6.2-sol",
+      name: "GPT-6.2 Sol",
+      reasoning: true,
+      modalities: { input: ["text", "image"], output: ["text"] },
+      limit: { context: 1050000, output: 128000 },
+    },
+  };
+  const cpaModels = [
+    { id: "gpt-6.2-sol", owned_by: "openai" },
+    { id: "gpt-6.3-astra", owned_by: "openai" },
+    { id: "acme/unknown-local", owned_by: "acme" },
+  ];
+  const proxyLimits = {
+    "gpt-6.2-sol": { contextWindow: 500000, maxTokens: 64000 },
+    "gpt-6.3-astra": { contextWindow: 400000 },
+    "acme/unknown-local": { contextWindow: 200000, maxTokens: 32000, input: ["text", "image"] as ["text", "image"] },
+  };
+
+  for (const mode of ["canonical", "full"] as const) {
+    const result = buildProviderModels(cpaModels, solCatalog, {}, mode, {}, null, proxyLimits);
+    const [sol, astra, local] = result.models;
+    assert.equal(sol.contextWindow, 500000);
+    assert.equal(sol.maxTokens, 64000);
+    assert.deepEqual(sol.input, ["text", "image"]);
+    assert.equal(astra.contextWindow, 400000);
+    assert.equal(astra.maxTokens, PI_MODEL_DEFAULTS.maxTokens);
+    assert.equal(local.contextWindow, 200000);
+    assert.equal(local.maxTokens, 32000);
+    assert.deepEqual(local.input, ["text", "image"]);
+  }
+
+  const withoutProxy = buildProviderModels(cpaModels, solCatalog, {}, "canonical", {}, null);
+  assert.equal(withoutProxy.models[0].contextWindow, 272000);
+
+  const overridden = buildProviderModels(
+    cpaModels,
+    solCatalog,
+    {},
+    "canonical",
+    { "gpt-6.2-sol": { contextWindow: 256000, maxTokens: 16000 } },
+    null,
+    proxyLimits,
+  );
+  assert.equal(overridden.models[0].contextWindow, 256000);
+  assert.equal(overridden.models[0].maxTokens, 16000);
+});

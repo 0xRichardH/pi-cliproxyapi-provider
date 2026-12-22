@@ -1,6 +1,6 @@
-import type { CpaModel } from "./cpa.ts";
+import type { CpaModel, CpaModelLimits, CpaModelLimitsById } from "./cpa.ts";
 import { findMetadataMatch, type MetadataMatchMethod } from "./matching.ts";
-import { codexContextWindow, getModelApiOverride, type ModelApiContext } from "./model-api.ts";
+import { codexContextWindow, getModelApiOverride, isGpt6Model, type ModelApiContext } from "./model-api.ts";
 import { getModelCapabilityOverrides } from "./model-capabilities.ts";
 import type { Gpt56ContextWindowMode } from "./settings.ts";
 import type {
@@ -32,8 +32,8 @@ export interface BuildProviderModelsResult {
   stats: BuildProviderModelsStats;
 }
 
-function inputFromMetadata(metadata: ModelsDevMetadata): InputModality[] {
-  const input = metadata.modalities?.input ?? [];
+function inputFromMetadata(metadata: ModelsDevMetadata, cpaModel: CpaModel): InputModality[] {
+  const input = metadata.modalities?.input ?? cpaModel.input_modalities ?? [];
   return input.includes("image") ? ["text", "image"] : ["text"];
 }
 
@@ -63,8 +63,13 @@ function contextWindowForModel(
   context: ModelApiContext,
   metadataContextWindow: number | undefined,
   mode: Gpt56ContextWindowMode,
+  routeWindow?: number,
 ): number {
-  const canonical = codexContextWindow(context);
+  const cap = codexContextWindow(context);
+  if (routeWindow !== undefined) {
+    return mode === "canonical" && cap !== undefined ? Math.min(cap, routeWindow) : routeWindow;
+  }
+  const canonical = cap ?? (isGpt6Model(context) ? 272000 : undefined);
   if (canonical === undefined) return metadataContextWindow ?? PI_MODEL_DEFAULTS.contextWindow;
   if (mode === "full") return metadataContextWindow ?? canonical;
   return canonical;
@@ -75,12 +80,14 @@ function modelFromMetadata(
   metadata: ModelsDevMetadata,
   catalog: ModelsDevCatalog,
   gpt56ContextWindow: Gpt56ContextWindowMode,
+  limits?: CpaModelLimits,
 ): ProviderModelConfigLike {
   const capabilityContext = {
     availableModelId: cpaModel.id,
     metadataModelId: metadata.id,
     metadata,
     catalog,
+    cpaModel,
   };
   const capabilityOverrides = getModelCapabilityOverrides(capabilityContext);
   const api = getModelApiOverride(capabilityContext);
@@ -93,10 +100,10 @@ function modelFromMetadata(
     ...(capabilityOverrides.thinkingLevelMap
       ? { thinkingLevelMap: capabilityOverrides.thinkingLevelMap }
       : {}),
-    input: inputFromMetadata(metadata),
+    input: limits?.input ?? inputFromMetadata(metadata, cpaModel),
     cost: costFromMetadata(metadata),
-    contextWindow: contextWindowForModel(capabilityContext, metadata.limit?.context, gpt56ContextWindow),
-    maxTokens: metadata.limit?.output ?? PI_MODEL_DEFAULTS.maxTokens,
+    contextWindow: contextWindowForModel(capabilityContext, metadata.limit?.context ?? cpaModel.context_window, gpt56ContextWindow, limits?.contextWindow),
+    maxTokens: limits?.maxTokens ?? metadata.limit?.output ?? cpaModel.max_tokens ?? PI_MODEL_DEFAULTS.maxTokens,
   };
 }
 
@@ -108,8 +115,12 @@ function cloneModelDefaults(): typeof PI_MODEL_DEFAULTS {
   };
 }
 
-function defaultModel(cpaModel: CpaModel, gpt56ContextWindow: Gpt56ContextWindowMode): ProviderModelConfigLike {
-  const modelContext = { availableModelId: cpaModel.id };
+function defaultModel(
+  cpaModel: CpaModel,
+  gpt56ContextWindow: Gpt56ContextWindowMode,
+  limits?: CpaModelLimits,
+): ProviderModelConfigLike {
+  const modelContext = { availableModelId: cpaModel.id, cpaModel };
   const capabilityOverrides = getModelCapabilityOverrides(modelContext);
   const api = getModelApiOverride(modelContext);
 
@@ -119,7 +130,9 @@ function defaultModel(cpaModel: CpaModel, gpt56ContextWindow: Gpt56ContextWindow
     ...cloneModelDefaults(),
     ...capabilityOverrides,
     ...(api ? { api } : {}),
-    contextWindow: contextWindowForModel(modelContext, undefined, gpt56ContextWindow),
+    input: limits?.input ?? (cpaModel.input_modalities?.includes("image") ? ["text", "image"] : ["text"]),
+    maxTokens: limits?.maxTokens ?? cpaModel.max_tokens ?? PI_MODEL_DEFAULTS.maxTokens,
+    contextWindow: contextWindowForModel(modelContext, cpaModel.context_window, gpt56ContextWindow, limits?.contextWindow),
   };
 }
 
@@ -160,6 +173,7 @@ export function buildProviderModels(
   gpt56ContextWindow: Gpt56ContextWindowMode = "canonical",
   overrides: ProviderModelOverrides = {},
   metadataFallbackProvider: string | null = "openrouter",
+  proxyLimits: CpaModelLimitsById = {},
 ): BuildProviderModelsResult {
   const matchMethods = emptyMatchMethods();
   const unmatchedModelIds: string[] = [];
@@ -167,17 +181,17 @@ export function buildProviderModels(
 
   const models = cpaModels.map((cpaModel) => {
     const match = findMetadataMatch(cpaModel, catalog, aliases, metadataFallbackProvider);
-    if (!match) {
+    if (match) {
+      enriched += 1;
+      matchMethods[match.method] += 1;
+    } else {
       unmatchedModelIds.push(cpaModel.id);
-      return applyModelOverride(defaultModel(cpaModel, gpt56ContextWindow), overrides);
     }
-
-    enriched += 1;
-    matchMethods[match.method] += 1;
-    return applyModelOverride(
-      modelFromMetadata(cpaModel, match.metadata, catalog, gpt56ContextWindow),
-      overrides,
-    );
+    const limits = Object.hasOwn(proxyLimits, cpaModel.id) ? proxyLimits[cpaModel.id] : undefined;
+    const model = match
+      ? modelFromMetadata(cpaModel, match.metadata, catalog, gpt56ContextWindow, limits)
+      : defaultModel(cpaModel, gpt56ContextWindow, limits);
+    return applyModelOverride(model, overrides);
   });
 
   return {

@@ -6,7 +6,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 
 - Start a run with `.cursor/skills/verify-cpa-provider/scripts/cpa-verify start`. Each run owns a fake CLIProxyAPI upstream, an isolated `HOME`, a pi TUI in tmux, and an artifact directory.
 - Run `cpa-verify doctor` and require every check to pass before driving.
-- The fake upstream serves these four models:
+- The fake upstream serves these four models. Its `/v1beta/models` lists them without limit fields, so the values below come from the Codex table, models.dev, and pi defaults:
 
 | Model ID | Owner | API selected by the package | Context | Max out | Thinking | Images |
 | --- | --- | --- | --- | --- | --- | --- |

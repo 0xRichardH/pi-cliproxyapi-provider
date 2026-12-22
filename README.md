@@ -1,6 +1,6 @@
 # pi-cliproxyapi-provider
 
-`pi-cliproxyapi-provider` registers one [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) instance as a pi model provider. It discovers models from CLIProxyAPI's OpenAI-compatible `/v1/models` endpoint and enriches them with provider-specific metadata from [models.dev](https://models.dev/). Mixed catalogs use OpenAI Completions by default, while Codex GPT models (`gpt-5.3-codex` and later, including GPT-6) use the Responses API so pi can read their usage data, and Claude models use the Anthropic Messages API so signed thinking blocks and per-turn thinking effort survive a multi-turn conversation. Canonical `/v1/models` owners such as `openai` select the matching provider metadata; aliases can override that selection when a proxy routes billing differently.
+`pi-cliproxyapi-provider` registers one [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) instance as a pi model provider. It discovers models from CLIProxyAPI's OpenAI-compatible `/v1/models` endpoint, reads each model's context window, output limit, and image support from CLIProxyAPI's Gemini-format `/v1beta/models` endpoint, and fills in the rest with provider-specific metadata from [models.dev](https://models.dev/). Mixed catalogs use OpenAI Completions by default, while Codex GPT models (`gpt-5.3-codex` and later, including GPT-6) use the Responses API so pi can read their usage data, and Claude models use the Anthropic Messages API so signed thinking blocks and per-turn thinking effort survive a multi-turn conversation. Canonical `/v1/models` owners such as `openai` select the matching provider metadata; aliases can override that selection when a proxy routes billing differently.
 
 ## Install
 
@@ -77,15 +77,27 @@ Set `CLIPROXYAPI_METADATA_FALLBACK_PROVIDER=none` to disable unresolved-model me
 
 Project config supports `metadataFallbackProvider`, metadata aliases, grammar tool routes, and bounded per-model overrides. Set `metadataFallbackProvider` to `null` or `"none"` to disable fallback. Connection and auth settings such as `baseUrl`, `providerName`, `authRequired`, `authHeader`, and `headers` must be set in global config or environment variables.
 
+### Model limits from CLIProxyAPI
+
+During discovery the provider also calls `GET <root>/v1beta/models`, where `<root>` is the base URL without `/v1`. It sends the same headers and API key as `/v1/models`. Discovery follows redirects only within the configured origin. It uses these fields for IDs in the accepted model list.
+
+| CLIProxyAPI field | Pi model field |
+| --- | --- |
+| `inputTokenLimit` | `contextWindow` |
+| `outputTokenLimit` | `maxTokens` |
+| `supportedInputModalities` | `input` (`text` and `image` when it lists `image`, otherwise `text`) |
+
+Explicit `modelOverrides` take priority. Proxy limits take precedence over models.dev and Pi defaults, subject to the canonical caps below. Only positive integers are used. If the request fails or the response is not a valid model list, discovery still succeeds and the provider keeps the last limits it read.
+
 ### Codex GPT context window
 
-The provider advertises a conservative context window for the models CLIProxyAPI serves from Codex OAuth credentials, so compaction behavior matches Pi's native definitions and no assumption is made that every CLIProxyAPI route enables the provider's full long-context limit:
+When CLIProxyAPI reports no context window for a model, the provider advertises a conservative context window for the models CLIProxyAPI serves from Codex OAuth credentials, so compaction behavior matches Pi's native definitions and no assumption is made that every CLIProxyAPI route enables the provider's full long-context limit:
 
 | Models | Default context window |
 | --- | --- |
 | `gpt-5.3-codex-spark` | `128000` |
 | `gpt-5.4`, `gpt-5.5`, `gpt-5.6`, `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra` | `272000` |
-| `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol` | `272000` |
+| Other GPT-6 models | `272000` fallback |
 | `gpt-5.6-cyber` | `400000` |
 | `gpt-6.1-sol`, `gpt-6.1-terra` | `500000` |
 | `gpt-5.3-codex`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.4-pro`, `gpt-5.5-pro` | models.dev limit |
@@ -104,8 +116,10 @@ To opt into the full context limit reported by models.dev (currently `1050000` t
 
 The same setting can be placed in project `.pi/settings.json`; project settings override global settings. Supported values are:
 
-- `"canonical"` (default): advertise `272000` tokens and compact at Pi's conservative boundary.
-- `"full"`: advertise the models.dev context limit, allowing Pi to retain substantially more history before compaction.
+- `"canonical"` (default) keeps the explicit Codex caps in the table and honors smaller route limits.
+- `"full"` uses the reported route limit, falling back to models.dev when the route omits it.
+
+The generic GPT-6 fallback of `272000` applies only when the route omits its limit. For example, a `gpt-6.2-sol` route reporting `500000` uses that window in either mode.
 
 Use `"full"` only when the selected CLIProxyAPI route and upstream account actually support that limit. Requests above `272000` input tokens also use the higher models.dev context-pricing tier where one is defined.
 
@@ -126,13 +140,14 @@ Run `/cliproxyapi config` in Pi TUI mode to edit every package-level `settings.j
 
 ## Thinking levels
 
-Claude models use the Anthropic Messages API, where Pi sends thinking effort per turn. Pi offers `xhigh` and `max` only when a model publishes a `thinkingLevelMap`, and hides every level that the map sets to `null`.
+Pi offers `xhigh` and `max` only when a model publishes a `thinkingLevelMap`, and hides every level that the map sets to `null`.
 
-CLIProxyAPI's `/v1/models` response carries no effort data, so the provider derives the map from models.dev `reasoning_options` for Claude models only. It prefers the `anthropic/` entry named by `canonical_model_id`. Listed efforts map to themselves and any Pi level the model omits maps to `null`.
+During model discovery, the provider fetches `GET <baseUrl>/models` for available IDs and owners, and sends a best-effort `GET <baseUrl>/models?client_version=pi` request for CLIProxyAPI's per-model capabilities. A failed or timed-out capability request keeps the models already discovered. Cancelling the caller still aborts discovery. When the response includes `supported_reasoning_levels` with at least one Pi effort level (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`), the provider sets `reasoning: true` and builds `thinkingLevelMap` directly from that list: `off` maps to `"none"` when `"none"` is listed and `null` otherwise, listed Pi efforts map to themselves, and unlisted Pi efforts map to `null`. A list whose only recognized level is `none` sets `reasoning: false` and maps every Pi effort to `null`. Family maps and models.dev maps do not apply. Unmatched models (such as fixed-effort aliases or custom routes) also use the gateway's `context_window` (falling back to `max_context_window`), `max_tokens`, and `input_modalities` instead of the `128000` / `16384` / text-only defaults, while models.dev continues supplying pricing, aliases, and matched limits.
 
-An entry with only effort values means thinking cannot be disabled, so `off` maps to `null`. When the entry lists a `toggle` or `budget_tokens` option, `off` stays available. A budget-only entry leaves the map unset and keeps Pi's default budget mapping.
+When a gateway does not expose `supported_reasoning_levels` (or returns an empty list for budget-only models):
 
-GPT-5.3 Codex, GPT-5.4, GPT-5.5, GPT-5.6, and GPT-6 keep their hand-written maps, mirroring Pi's native `openai` catalog.
+- Claude and Gemini models derive `thinkingLevelMap` from models.dev `reasoning_options`, preferring the canonical entry named by `canonical_model_id`. An effort-only entry maps `off` to `null`; an entry with a `toggle` or `budget_tokens` option leaves `off` available; a budget-only entry leaves the map unset and keeps Pi's default budget mapping.
+- GPT-5.3 Codex, GPT-5.4, GPT-5.5, GPT-5.6, and GPT-6 keep their hand-written maps, mirroring Pi's native `openai` catalog.
 
 ## Authenticate
 
@@ -225,6 +240,7 @@ Saving writes the project config and reloads Pi. Project overrides take preceden
 
 ```text
 CPA /v1/models:      local snapshot at startup, then a background refresh
+CPA /v1beta/models:  model limits, refreshed together with /v1/models
 models.dev metadata: persistent local snapshot, refreshed manually
 ```
 

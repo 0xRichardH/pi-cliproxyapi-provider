@@ -97,7 +97,7 @@ test("authenticated discovery requires resolved credentials and preserves cache 
     }
     const result = await catalog.refresh("models", "manual", async () => "resolved-key");
     assert.equal(result.models.updated, true);
-    assert.equal(fetches, 1);
+    assert.equal(fetches, 3);
 
     const staticCatalog = new ProviderCatalog({
       config: { ...config, authHeader: false, headers: { "X-Api-Key": "static-key" } },
@@ -115,7 +115,7 @@ test("authenticated discovery requires resolved credentials and preserves cache 
     const staticResult = await staticCatalog.refresh("models", "manual", async () => undefined);
     assert.equal(staticResult.models.error, undefined);
     assert.deepEqual(staticResult.snapshot.cpaModels.map((model) => model.id), ["static-fresh"]);
-    assert.equal(fetches, 2);
+    assert.equal(fetches, 6);
   } finally {
     globalThis.fetch = oldFetch;
     if (oldHome === undefined) delete process.env.HOME; else process.env.HOME = oldHome;
