@@ -2,7 +2,6 @@ import { withNetworkTimeout } from "./network.ts";
 
 export interface CpaClientModelCapabilities {
   supported_reasoning_levels?: string[];
-  default_reasoning_level?: string;
   context_window?: number;
   max_tokens?: number;
   input_modalities?: string[];
@@ -29,7 +28,9 @@ export function modelsEndpoint(baseUrl: string): string {
 }
 
 export function clientModelsEndpoint(baseUrl: string): string {
-  return `${modelsEndpoint(baseUrl)}?client_version=pi`;
+  const url = new URL(modelsEndpoint(baseUrl));
+  url.searchParams.set("client_version", "pi");
+  return url.href;
 }
 
 function positiveInteger(value: unknown): number | undefined {
@@ -75,14 +76,12 @@ function parseSupportedReasoningLevels(value: unknown): string[] | undefined {
 
 function parseCapabilitiesRecord(record: Record<string, unknown>): CpaClientModelCapabilities {
   const supportedReasoningLevels = parseSupportedReasoningLevels(record.supported_reasoning_levels);
-  const defaultReasoningLevel = normalizedString(record.default_reasoning_level);
   const contextWindow = positiveInteger(record.context_window) ?? positiveInteger(record.max_context_window);
   const maxTokens = positiveInteger(record.max_tokens);
   const inputModalities = parseStringList(record.input_modalities);
 
   return {
     ...(supportedReasoningLevels !== undefined ? { supported_reasoning_levels: supportedReasoningLevels } : {}),
-    ...(defaultReasoningLevel !== undefined ? { default_reasoning_level: defaultReasoningLevel } : {}),
     ...(contextWindow !== undefined ? { context_window: contextWindow } : {}),
     ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
     ...(inputModalities !== undefined ? { input_modalities: inputModalities } : {}),
@@ -161,8 +160,8 @@ export async function fetchCpaModels(
   timeoutMs?: number,
   signal?: AbortSignal,
 ): Promise<CpaModel[]> {
-  return withNetworkTimeout(async (reqSignal) => {
-    const requestHeaders = { Accept: "application/json", ...headers };
+  const requestHeaders = { Accept: "application/json", ...headers };
+  const models = await withNetworkTimeout(async (reqSignal) => {
     const response = await fetch(modelsEndpoint(baseUrl), {
       headers: requestHeaders,
       signal: reqSignal,
@@ -170,22 +169,21 @@ export async function fetchCpaModels(
     if (!response.ok) {
       throw new Error(`CPA model discovery failed: HTTP ${response.status} ${response.statusText}`);
     }
-    const models = parseCpaModelsResponse(await response.json());
+    return parseCpaModelsResponse(await response.json());
+  }, timeoutMs, "CPA model discovery", signal);
 
-    try {
+  try {
+    const capabilities = await withNetworkTimeout(async (reqSignal) => {
       const clientResponse = await fetch(clientModelsEndpoint(baseUrl), {
         headers: requestHeaders,
         signal: reqSignal,
       });
-      if (!clientResponse.ok) return models;
-      const clientPayload = await clientResponse.json();
-      if (!clientPayload || typeof clientPayload !== "object" || !Array.isArray((clientPayload as CpaClientModelsResponse).models)) {
-        return models;
-      }
-      return mergeClientCapabilities(models, parseCpaClientModelsResponse(clientPayload));
-    } catch (error) {
-      if (reqSignal.aborted) throw error;
-      return models;
-    }
-  }, timeoutMs, "CPA model discovery", signal);
+      if (!clientResponse.ok) return undefined;
+      return parseCpaClientModelsResponse(await clientResponse.json());
+    }, timeoutMs, "CPA model capabilities", signal);
+    return capabilities ? mergeClientCapabilities(models, capabilities) : models;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return models;
+  }
 }

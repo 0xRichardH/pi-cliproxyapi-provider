@@ -113,20 +113,22 @@ function thinkingLevelMapFromReasoningOptions(metadata: ModelsDevMetadata | unde
   return map;
 }
 
+function thinkingLevelMapFromAccepted(accepted: ReadonlySet<string>): ThinkingLevelMap {
+  const map: ThinkingLevelMap = {
+    off: accepted.has("none") ? "none" : null,
+  };
+  for (const level of PI_EFFORT_LEVELS) map[level] = accepted.has(level) ? level : null;
+  return map;
+}
+
 function capabilitiesFromSupportedReasoningLevels(
   levels: readonly string[] | undefined,
 ): ModelCapabilityOverrides {
   if (!Array.isArray(levels) || levels.length === 0) return {};
   const accepted = new Set(levels);
-  if (!PI_EFFORT_LEVELS.some((level) => accepted.has(level))) return {};
-  const map: ThinkingLevelMap = {
-    off: accepted.has("none") ? "none" : null,
-  };
-  for (const level of PI_EFFORT_LEVELS) map[level] = accepted.has(level) ? level : null;
-  return {
-    reasoning: true,
-    thinkingLevelMap: map,
-  };
+  const hasPiEffort = PI_EFFORT_LEVELS.some((level) => accepted.has(level));
+  if (!hasPiEffort && !accepted.has("none")) return {};
+  return { reasoning: hasPiEffort, thinkingLevelMap: thinkingLevelMapFromAccepted(accepted) };
 }
 
 const MODEL_CAPABILITY_RULES: readonly ModelCapabilityRule[] = [
