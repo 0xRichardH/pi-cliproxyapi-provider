@@ -662,3 +662,34 @@ test("uses CPA client-versioned capabilities for thinking levels and unmatched f
   assert.equal(byId.get("gpt-5.6-sol")?.thinkingLevelMap?.off, null);
   assert.equal(byId.get("gpt-5.6-sol")?.thinkingLevelMap?.xhigh, "xhigh");
 });
+
+test("does not advertise unsupported thinking levels when the gateway lists only none", () => {
+  const noneOnlyCatalog: Record<string, ModelsDevMetadata> = {
+    "google/gemini-4-neon": {
+      id: "google/gemini-4-neon",
+      sourceProvider: "google",
+      name: "Gemini 4 Neon",
+      reasoning: true,
+      reasoning_options: [{ type: "effort", values: ["low", "medium", "high", "xhigh"] }],
+      limit: { context: 1048576, output: 65536 },
+    },
+  };
+  const result = buildProviderModels([
+    { id: "gpt-5.6-sol", owned_by: "openai", supported_reasoning_levels: ["none"] },
+    { id: "gemini-4-neon", owned_by: "google", supported_reasoning_levels: ["none", "ultra"] },
+    { id: "custom-route", owned_by: "local", supported_reasoning_levels: ["none"] },
+  ], noneOnlyCatalog, {});
+  const offOnly = {
+    off: "none",
+    minimal: null,
+    low: null,
+    medium: null,
+    high: null,
+    xhigh: null,
+    max: null,
+  };
+  for (const model of result.models) {
+    assert.equal(model.reasoning, false, model.id);
+    assert.deepEqual(model.thinkingLevelMap, offOnly, model.id);
+  }
+});

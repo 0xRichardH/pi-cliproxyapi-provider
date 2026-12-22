@@ -68,7 +68,6 @@ test("parses /v1/models?client_version=pi capability entries", () => {
 
   assert.deepEqual(capabilities.get("gemini-4-neon"), {
     supported_reasoning_levels: ["low", "medium", "high", "xhigh"],
-    default_reasoning_level: "medium",
     context_window: 1048576,
     max_tokens: 262144,
     input_modalities: ["text", "image", "audio"],
@@ -112,11 +111,11 @@ test("round-trips legacy and capability-enriched CPA model caches", () => {
     owned_by: "antigravity",
     created: undefined,
     supported_reasoning_levels: ["low", "medium", "high", "xhigh"],
-    default_reasoning_level: "medium",
     context_window: 1048576,
     max_tokens: 262144,
     input_modalities: ["text", "image"],
   });
+  assert.equal("default_reasoning_level" in (parsed.find((model) => model.id === "gemini-4-neon") ?? {}), false);
 });
 
 test("merges /v1/models owners with /v1/models?client_version=pi capabilities", async () => {
@@ -217,6 +216,35 @@ test("aborts CPA model discovery instead of waiting forever on a stuck network f
     );
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("a stalled capability lookup preserves discovered IDs and owners", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url) => String(url).includes("client_version")
+    ? new Promise<Response>(() => {})
+    : Response.json({ data: [{ id: "gemini-4-neon", owned_by: "antigravity" }] })) as typeof fetch;
+  try {
+    const models = await fetchCpaModels("http://localhost:8317/v1", {}, 25);
+    assert.deepEqual(models.map(model => [model.id, model.owned_by]), [["gemini-4-neon", "antigravity"]]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("caller cancellation during capability enrichment still aborts discovery", async () => {
+  const original = globalThis.fetch;
+  const caller = new AbortController();
+  globalThis.fetch = (async (url, init) => {
+    if (!String(url).includes("client_version")) return Response.json({ data: [{ id: "gemini-4-neon" }] });
+    caller.abort(new Error("caller cancelled"));
+    init?.signal?.throwIfAborted();
+    return Response.json({ models: [] });
+  }) as typeof fetch;
+  try {
+    await assert.rejects(fetchCpaModels("http://localhost:8317/v1", {}, 500, caller.signal), /caller cancelled/);
+  } finally {
+    globalThis.fetch = original;
   }
 });
 
