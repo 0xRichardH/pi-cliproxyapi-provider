@@ -65,7 +65,7 @@ test("disables strict mode without changing an explicit Responses API", () => {
   assert.equal(registration.config.models?.[0]?.api, "openai-responses");
 });
 
-function registrationForModels(models: ProviderModelConfigLike[]) {
+function registrationForModels(models: ProviderModelConfigLike[], grammarToolModels: readonly string[] = []) {
   return buildProviderRegistration({
     providerName: "cpa",
     baseUrl: "http://localhost:8317/v1",
@@ -76,22 +76,99 @@ function registrationForModels(models: ProviderModelConfigLike[]) {
     metadataFallbackProvider: "openrouter",
     modelAliases: {},
     modelOverrides: {},
+    grammarToolModels,
   }, models);
 }
 
-test("advertises grammar tools for Codex Responses models including namespaced IDs and aliases", () => {
+function plainModel(
+  id: string,
+  api?: ProviderModelConfigLike["api"],
+  compat?: ProviderModelConfigLike["compat"],
+): ProviderModelConfigLike {
+  return {
+    id,
+    name: id,
+    reasoning: false,
+    ...(api ? { api } : {}),
+    ...(compat ? { compat } : {}),
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 128000,
+    maxTokens: 16384,
+  };
+}
+
+test("keeps function tools for Responses routes and metadata aliases by default", () => {
   const ids = ["gpt-5.3-codex", "openai/gpt-5.4-mini", "custom-luna", "gpt-6.2-sol", "gpt-6.3-astra"];
   const { models } = buildProviderModels(
     [...ids, "gpt-4o"].map((id) => ({ id })),
     { "openai/gpt-5.6-luna": { id: "openai/gpt-5.6-luna" } },
     { "custom-luna": "openai/gpt-5.6-luna" },
   );
+  for (const model of models) {
+    assert.equal(model.compat?.supportsOpenAIGrammarTools, undefined, model.id);
+  }
   const registered = registrationForModels(models).config.models ?? [];
   for (const [index, id] of ids.entries()) {
     assert.equal(registered[index]?.api, "openai-responses", id);
-    assert.deepEqual(registered[index]?.compat, { supportsOpenAIGrammarTools: true, supportsStrictMode: false }, id);
+    assert.equal(registered[index]?.compat?.supportsOpenAIGrammarTools, undefined, id);
+    assert.equal(registered[index]?.compat?.supportsStrictMode, false, id);
   }
+  assert.equal(registered[ids.length]?.id, "gpt-4o");
+  assert.equal(registered[ids.length]?.api, undefined);
   assert.deepEqual(registered[ids.length]?.compat, { supportsStrictMode: false });
+});
+
+test("advertises grammar tools only for an exact opted-in Responses route id", () => {
+  const { models } = buildProviderModels(
+    ["gpt-6.3-astra", "gpt-6.2-sol", "custom-luna", "openai/gpt-5.4-mini"].map((id) => ({ id })),
+    { "openai/gpt-5.6-luna": { id: "openai/gpt-5.6-luna" } },
+    { "custom-luna": "openai/gpt-5.6-luna" },
+  );
+  const registered = registrationForModels(models, [
+    "gpt-6.3-astra",
+    "openai/gpt-5.6-luna",
+    "gpt-6",
+  ]).config.models ?? [];
+  const byId = new Map(registered.map((model) => [model.id, model]));
+
+  assert.equal(byId.get("gpt-6.3-astra")?.api, "openai-responses");
+  assert.deepEqual(byId.get("gpt-6.3-astra")?.compat, {
+    supportsOpenAIGrammarTools: true,
+    supportsStrictMode: false,
+  });
+  assert.equal(byId.get("gpt-6.2-sol")?.api, "openai-responses");
+  assert.equal(byId.get("gpt-6.2-sol")?.compat?.supportsOpenAIGrammarTools, undefined);
+  assert.equal(byId.get("gpt-6.2-sol")?.compat?.supportsStrictMode, false);
+  assert.equal(byId.get("custom-luna")?.api, "openai-responses");
+  assert.equal(byId.get("custom-luna")?.compat?.supportsOpenAIGrammarTools, undefined);
+  assert.equal(byId.get("openai/gpt-5.4-mini")?.compat?.supportsOpenAIGrammarTools, undefined);
+});
+
+test("does not advertise grammar tools for a listed route that is not Responses", () => {
+  const registered = registrationForModels([
+    plainModel("gpt-4o", undefined, { supportsOpenAIGrammarTools: true, supportsDeveloperRole: true }),
+    plainModel("claude-opus-4-6", "anthropic-messages", { supportsOpenAIGrammarTools: true }),
+    plainModel("gpt-6.3-astra", "openai-responses", { supportsDeveloperRole: true, supportsOpenAIGrammarTools: true }),
+    plainModel("other-responses", "openai-responses", { supportsOpenAIGrammarTools: true }),
+  ], ["gpt-4o", "claude-opus-4-6", "gpt-6.3-astra"]).config.models ?? [];
+
+  assert.deepEqual(registered[0]?.compat, {
+    supportsDeveloperRole: true,
+    supportsStrictMode: false,
+  });
+  assert.equal(registered[0]?.api, undefined);
+  assert.equal(registered[1]?.api, "anthropic-messages");
+  assert.equal(registered[1]?.compat?.supportsOpenAIGrammarTools, undefined);
+  assert.equal(registered[1]?.compat?.supportsStrictMode, false);
+  assert.equal(registered[1]?.compat?.forceAdaptiveThinking, true);
+  assert.deepEqual(registered[2]?.compat, {
+    supportsDeveloperRole: true,
+    supportsOpenAIGrammarTools: true,
+    supportsStrictMode: false,
+  });
+  assert.equal(registered[3]?.compat?.supportsOpenAIGrammarTools, undefined);
+  assert.equal(registered[3]?.compat?.supportsStrictMode, false);
 });
 
 function claudeModel(id: string, compat?: ProviderModelConfigLike["compat"]): ProviderModelConfigLike {
