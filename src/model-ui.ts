@@ -251,6 +251,7 @@ export async function openModelInspector(
   catalog: ProviderCatalog,
   overrides: Record<string, ProviderModelOverride>,
   showStrictMode: boolean,
+  grammarToolModels: readonly string[] = [],
 ): Promise<void> {
   if (ctx.mode !== "tui") {
     ctx.ui.notify("/cliproxyapi models requires interactive TUI mode.", "warning");
@@ -258,7 +259,7 @@ export async function openModelInspector(
   }
 
   const snapshot = catalog.current() ?? await catalog.load();
-  const models = normalizeProviderModels(snapshot.built.models);
+  const models = normalizeProviderModels(snapshot.built.models, undefined, grammarToolModels);
   if (models.length === 0) {
     ctx.ui.notify("No available models in the current CLIProxyAPI snapshot. Run /cliproxyapi refresh models first.", "warning");
     return;
