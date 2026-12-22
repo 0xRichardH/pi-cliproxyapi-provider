@@ -79,7 +79,7 @@ Project config supports `metadataFallbackProvider`, metadata aliases, and bounde
 
 ### Model limits from CLIProxyAPI
 
-During discovery the provider also calls `GET <root>/v1beta/models`, where `<root>` is the base URL without `/v1`. It sends the same headers and API key as `/v1/models`. For each model the response lists, CLIProxyAPI's values win:
+During discovery the provider also calls `GET <root>/v1beta/models`, where `<root>` is the base URL without `/v1`. It sends the same headers and API key as `/v1/models`. Discovery follows redirects only within the configured origin. It uses these fields for IDs in the accepted model list.
 
 | CLIProxyAPI field | Pi model field |
 | --- | --- |
@@ -87,7 +87,7 @@ During discovery the provider also calls `GET <root>/v1beta/models`, where `<roo
 | `outputTokenLimit` | `maxTokens` |
 | `supportedInputModalities` | `input` (`text` and `image` when it lists `image`, otherwise `text`) |
 
-The precedence per model is `modelOverrides`, then CLIProxyAPI's values, then the Codex table below, models.dev, and Pi defaults. Only positive integers are used. If the request fails or the response is not a valid model list, discovery still succeeds and the provider keeps the last limits it read.
+Explicit `modelOverrides` take priority. Proxy limits take precedence over models.dev and Pi defaults, subject to the canonical caps below. Only positive integers are used. If the request fails or the response is not a valid model list, discovery still succeeds and the provider keeps the last limits it read.
 
 ### Codex GPT context window
 
@@ -97,7 +97,7 @@ When CLIProxyAPI reports no context window for a model, the provider advertises 
 | --- | --- |
 | `gpt-5.3-codex-spark` | `128000` |
 | `gpt-5.4`, `gpt-5.5`, `gpt-5.6`, `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra` | `272000` |
-| `gpt-6-astra`, `gpt-6-luna`, `gpt-6-sol` | `272000` |
+| Other GPT-6 models | `272000` fallback |
 | `gpt-5.6-cyber` | `400000` |
 | `gpt-6.1-sol`, `gpt-6.1-terra` | `500000` |
 | `gpt-5.3-codex`, `gpt-5.4-mini`, `gpt-5.4-nano`, `gpt-5.4-pro`, `gpt-5.5-pro` | models.dev limit |
@@ -116,10 +116,10 @@ To opt into the full context limit reported by models.dev (currently `1050000` t
 
 The same setting can be placed in project `.pi/settings.json`; project settings override global settings. Supported values are:
 
-- `"canonical"` (default): advertise `272000` tokens and compact at Pi's conservative boundary.
-- `"full"`: advertise the models.dev context limit, allowing Pi to retain substantially more history before compaction.
+- `"canonical"` (default) keeps the explicit Codex caps in the table and honors smaller route limits.
+- `"full"` uses the reported route limit, falling back to models.dev when the route omits it.
 
-Neither mode changes a context window that CLIProxyAPI reports on `/v1beta/models`; that value wins in both modes.
+The generic GPT-6 fallback of `272000` applies only when the route omits its limit. For example, a `gpt-6.2-sol` route reporting `500000` uses that window in either mode.
 
 Use `"full"` only when the selected CLIProxyAPI route and upstream account actually support that limit. Requests above `272000` input tokens also use the higher models.dev context-pricing tier where one is defined.
 

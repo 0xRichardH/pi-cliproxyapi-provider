@@ -22,23 +22,46 @@ export interface CpaModelsResponse {
 }
 
 export function modelsEndpoint(baseUrl: string): string {
-  return `${baseUrl.replace(/\/+$/, "")}/models`;
+  const url = new URL(baseUrl);
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/models`;
+  return url.href;
 }
 
 export function modelLimitsEndpoint(baseUrl: string): string {
-  return `${baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "")}/v1beta/models`;
+  const url = new URL(baseUrl);
+  url.pathname = `${url.pathname.replace(/\/+$/, "").replace(/\/v1$/, "")}/v1beta/models`;
+  return url.href;
+}
+
+async function fetchCatalog(endpoint: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
+  let url = new URL(endpoint);
+  for (let redirects = 0; redirects <= 5; redirects++) {
+    const response = await fetch(url.href, {
+      headers: { Accept: "application/json", ...headers },
+      signal,
+      redirect: "manual",
+    });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    const location = response.headers.get("location");
+    if (!location) return response;
+    await response.body?.cancel();
+    const next = new URL(location, url);
+    if (next.origin !== url.origin) throw new Error("CPA discovery refused a cross-origin redirect");
+    url = next;
+  }
+  throw new Error("Too many CPA discovery redirects");
 }
 
 function isPositiveInteger(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) > 0;
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 
 function modelLimits(contextWindow: unknown, maxTokens: unknown, input: unknown): CpaModelLimits | undefined {
   const limits: CpaModelLimits = {};
   if (isPositiveInteger(contextWindow)) limits.contextWindow = contextWindow;
   if (isPositiveInteger(maxTokens)) limits.maxTokens = maxTokens;
-  if (Array.isArray(input) && input.length > 0) {
-    limits.input = input.some((entry) => String(entry).toLowerCase() === "image") ? ["text", "image"] : ["text"];
+  if (Array.isArray(input) && input.length > 0 && input.every(entry => typeof entry === "string" && entry.trim())) {
+    limits.input = input.some((entry) => entry.trim().toLowerCase() === "image") ? ["text", "image"] : ["text"];
   }
   return Object.keys(limits).length > 0 ? limits : undefined;
 }
@@ -46,16 +69,20 @@ function modelLimits(contextWindow: unknown, maxTokens: unknown, input: unknown)
 export function parseCpaModelLimitsResponse(payload: unknown): CpaModelLimitsById {
   const entries = (payload as { models?: unknown } | null)?.models;
   if (!Array.isArray(entries)) throw new Error("CPA /v1beta/models response must contain a models array");
-  const limitsById: CpaModelLimitsById = {};
+  const limitsById = new Map<string, CpaModelLimits>();
+  let valid = false;
   for (const entry of entries) {
     if (!entry || typeof entry !== "object") continue;
     const record = entry as Record<string, unknown>;
     if (typeof record.name !== "string") continue;
-    const id = record.name.replace(/^models\//, "");
+    const id = record.name.replace(/^models\//, "").trim();
+    if (!id) continue;
     const limits = modelLimits(record.inputTokenLimit, record.outputTokenLimit, record.supportedInputModalities);
-    if (id !== "" && limits) limitsById[id] = limits;
+    if (limits) limitsById.set(id, limits);
+    if (limits || !("inputTokenLimit" in record || "outputTokenLimit" in record || "supportedInputModalities" in record)) valid = true;
   }
-  return limitsById;
+  if (!valid && entries.length) throw new Error("CPA model limits contain only invalid entries");
+  return Object.fromEntries(limitsById);
 }
 
 export function parseCpaModelLimitsCache(payload: unknown): CpaModelLimitsById {
@@ -109,10 +136,7 @@ export async function fetchCpaModels(
   signal?: AbortSignal,
 ): Promise<CpaModel[]> {
   return withNetworkTimeout(async (reqSignal) => {
-    const response = await fetch(modelsEndpoint(baseUrl), {
-      headers: { Accept: "application/json", ...headers },
-      signal: reqSignal,
-    });
+    const response = await fetchCatalog(modelsEndpoint(baseUrl), headers, reqSignal);
     if (!response.ok) {
       throw new Error(`CPA model discovery failed: HTTP ${response.status} ${response.statusText}`);
     }
@@ -127,10 +151,7 @@ export async function fetchCpaModelLimits(
   signal?: AbortSignal,
 ): Promise<CpaModelLimitsById> {
   return withNetworkTimeout(async (reqSignal) => {
-    const response = await fetch(modelLimitsEndpoint(baseUrl), {
-      headers: { Accept: "application/json", ...headers },
-      signal: reqSignal,
-    });
+    const response = await fetchCatalog(modelLimitsEndpoint(baseUrl), headers, reqSignal);
     if (!response.ok) {
       throw new Error(`CPA model limits fetch failed: HTTP ${response.status} ${response.statusText}`);
     }
