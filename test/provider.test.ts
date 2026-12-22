@@ -493,7 +493,6 @@ test("derives Gemini thinking level maps from models.dev effort lists when gatew
     xhigh: "xhigh",
     max: null,
   });
-  // Uses canonical google/gemini-3-flash-preview effort list (no "none" -> off: null).
   assert.deepEqual(result.models[1].thinkingLevelMap, {
     off: null,
     minimal: "minimal",
@@ -512,7 +511,6 @@ test("derives Gemini thinking level maps from models.dev effort lists when gatew
     xhigh: null,
     max: null,
   });
-  // Budget-only Gemini 2.5 keeps Pi's default budget mapping.
   assert.equal(result.models[3].reasoning, true);
   assert.equal(result.models[3].thinkingLevelMap, undefined);
 });
@@ -599,7 +597,6 @@ test("uses CPA client-versioned capabilities for thinking levels and unmatched f
 
   const byId = new Map(result.models.map((model) => [model.id, model]));
 
-  // Unmatched fixed-effort Gemini model gets exact thinking map, gateway limits/image, and respects user overrides.
   assert.equal(byId.get("gemini-4-neon-high")?.reasoning, true);
   assert.deepEqual(byId.get("gemini-4-neon-high")?.thinkingLevelMap, {
     off: null,
@@ -614,7 +611,6 @@ test("uses CPA client-versioned capabilities for thinking levels and unmatched f
   assert.equal(byId.get("gemini-4-neon-high")?.maxTokens, 65536);
   assert.deepEqual(byId.get("gemini-4-neon-high")?.input, ["text", "image"]);
 
-  // Unmatched Claude effort variant stays on anthropic-messages and gets gateway capabilities.
   assert.equal(byId.get("claude-opus-5-5-low")?.api, "anthropic-messages");
   assert.equal(byId.get("claude-opus-5-5-low")?.reasoning, true);
   assert.deepEqual(byId.get("claude-opus-5-5-low")?.thinkingLevelMap, {
@@ -630,7 +626,6 @@ test("uses CPA client-versioned capabilities for thinking levels and unmatched f
   assert.equal(byId.get("claude-opus-5-5-low")?.maxTokens, 128000);
   assert.deepEqual(byId.get("claude-opus-5-5-low")?.input, ["text", "image"]);
 
-  // "none" enables off -> "none"; unknown levels like "ultra" are ignored cleanly.
   assert.deepEqual(byId.get("gemini-nano-banana-3")?.thinkingLevelMap, {
     off: "none",
     minimal: null,
@@ -641,23 +636,19 @@ test("uses CPA client-versioned capabilities for thinking levels and unmatched f
     max: "max",
   });
 
-  // Empty supported_reasoning_levels preserves budget-only models.dev reasoning and pricing.
   assert.equal(byId.get("gemini-2.5-flash")?.reasoning, true);
   assert.equal(byId.get("gemini-2.5-flash")?.thinkingLevelMap, undefined);
   assert.equal(byId.get("gemini-2.5-flash")?.cost.input, 0.3);
 
-  // Non-reasoning unmatched model stays reasoning=false but still gets gateway limits.
   assert.equal(byId.get("tab_flash_lite_preview")?.reasoning, false);
   assert.equal(byId.get("tab_flash_lite_preview")?.thinkingLevelMap, undefined);
   assert.equal(byId.get("tab_flash_lite_preview")?.contextWindow, 65536);
   assert.equal(byId.get("tab_flash_lite_preview")?.maxTokens, 8192);
   assert.deepEqual(byId.get("tab_flash_lite_preview")?.input, ["text"]);
 
-  // Only non-Pi effort ("ultra") does not produce an all-null thinkingLevelMap.
   assert.equal(byId.get("paper-volcano-eap")?.thinkingLevelMap, undefined);
   assert.equal(byId.get("paper-volcano-eap")?.contextWindow, 262144);
 
-  // Codex GPT keeps canonical context window while accepting gateway thinking levels.
   assert.equal(byId.get("gpt-5.6-sol")?.contextWindow, 272000);
   assert.equal(byId.get("gpt-5.6-sol")?.thinkingLevelMap?.off, null);
   assert.equal(byId.get("gpt-5.6-sol")?.thinkingLevelMap?.xhigh, "xhigh");
@@ -692,4 +683,62 @@ test("does not advertise unsupported thinking levels when the gateway lists only
     assert.equal(model.reasoning, false, model.id);
     assert.deepEqual(model.thinkingLevelMap, offOnly, model.id);
   }
+});
+
+test("canonical Codex windows cap route limits while full mode uses the route limit", () => {
+  const routes = [{ id: "gpt-5.6-luna" }, { id: "gpt-5.5" }];
+  const limits = { "gpt-5.6-luna": { contextWindow: 921000 }, "gpt-5.5": { contextWindow: 128000 } };
+  const windows = (mode: "canonical" | "full") => buildProviderModels(routes, {}, {}, mode, {}, null, limits).models.map(m => m.contextWindow);
+  assert.deepEqual(windows("canonical"), [272000, 128000]);
+  assert.deepEqual(windows("full"), [921000, 128000]);
+});
+
+test("proxy limits win over generic fallbacks and overrides win over proxy limits", () => {
+  const solCatalog = {
+    "openai/gpt-6.2-sol": {
+      id: "openai/gpt-6.2-sol",
+      name: "GPT-6.2 Sol",
+      reasoning: true,
+      modalities: { input: ["text", "image"], output: ["text"] },
+      limit: { context: 1050000, output: 128000 },
+    },
+  };
+  const cpaModels = [
+    { id: "gpt-6.2-sol", owned_by: "openai" },
+    { id: "gpt-6.3-astra", owned_by: "openai" },
+    { id: "acme/unknown-local", owned_by: "acme" },
+  ];
+  const proxyLimits = {
+    "gpt-6.2-sol": { contextWindow: 500000, maxTokens: 64000 },
+    "gpt-6.3-astra": { contextWindow: 400000 },
+    "acme/unknown-local": { contextWindow: 200000, maxTokens: 32000, input: ["text", "image"] as ["text", "image"] },
+  };
+
+  for (const mode of ["canonical", "full"] as const) {
+    const result = buildProviderModels(cpaModels, solCatalog, {}, mode, {}, null, proxyLimits);
+    const [sol, astra, local] = result.models;
+    assert.equal(sol.contextWindow, 500000);
+    assert.equal(sol.maxTokens, 64000);
+    assert.deepEqual(sol.input, ["text", "image"]);
+    assert.equal(astra.contextWindow, 400000);
+    assert.equal(astra.maxTokens, PI_MODEL_DEFAULTS.maxTokens);
+    assert.equal(local.contextWindow, 200000);
+    assert.equal(local.maxTokens, 32000);
+    assert.deepEqual(local.input, ["text", "image"]);
+  }
+
+  const withoutProxy = buildProviderModels(cpaModels, solCatalog, {}, "canonical", {}, null);
+  assert.equal(withoutProxy.models[0].contextWindow, 272000);
+
+  const overridden = buildProviderModels(
+    cpaModels,
+    solCatalog,
+    {},
+    "canonical",
+    { "gpt-6.2-sol": { contextWindow: 256000, maxTokens: 16000 } },
+    null,
+    proxyLimits,
+  );
+  assert.equal(overridden.models[0].contextWindow, 256000);
+  assert.equal(overridden.models[0].maxTokens, 16000);
 });

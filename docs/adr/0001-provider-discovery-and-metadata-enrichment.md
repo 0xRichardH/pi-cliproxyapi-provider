@@ -1,11 +1,12 @@
 # Use CLIProxyAPI for discovery and models.dev for metadata
 
-Accepted. The package discovers available models only from CLIProxyAPI's OpenAI-compatible `GET <baseUrl>/models` endpoint, then enriches those model IDs with models.dev metadata and user-defined metadata aliases. This avoids requiring CLIProxyAPI Management API access, keeps the proxy as the source of truth for availability, and still gives pi accurate context windows, output limits, reasoning flags, image support, and costs.
+Accepted. The package discovers available models only from CLIProxyAPI's OpenAI-compatible `GET <baseUrl>/models` endpoint, then enriches those model IDs with models.dev metadata and user-defined metadata aliases. This avoids requiring CLIProxyAPI Management API access, keeps the proxy as the source of truth for availability, and still gives pi accurate context windows, output limits, reasoning flags, image support, and costs. Amended: the context window, output limit, and image support that CLIProxyAPI reports for a model take precedence over models.dev; see the amendment below.
 
 ## Considered Options
 
 - Use CLIProxyAPI Management API for model details. We rejected this because it requires a powerful management key and exposes configuration beyond model discovery.
 - Trust `/v1/models` alone. We rejected this because the endpoint returns IDs and owners, not enough pi metadata.
+- Read limits from CLIProxyAPI's Gemini-format `GET <root>/v1beta/models`. Adopted in the amendment below. Unlike the Management API, this is a client endpoint: it takes the same API key as `/v1/models`, accepts `Authorization: Bearer`, and returns only model facts.
 - Download models.dev data at install time. We rejected this because install-time network fetches are brittle and become stale.
 
 ## Consequences
@@ -16,6 +17,14 @@ The provider defaults to the OpenAI Completions API for its mixed catalog. GPT-5
 
 GPT-5.6 models advertise Pi's conservative canonical `272000`-token context window by default rather than automatically inheriting the provider metadata maximum. This keeps compaction consistent with Pi's native model definitions and does not assume that every CLIProxyAPI route enables OpenAI's full long-context capability. Users can opt into the models.dev limit through `pi-cliproxyapi-provider.gpt56ContextWindow: "full"` in global or project `settings.json`; project settings override global settings. The opt-in can delay compaction substantially and may activate higher context-pricing tiers above `272000` input tokens.
 
+## Amendment: model limits from CLIProxyAPI
+
+Accepted. A hand-written family table could not keep up with the context window each CLIProxyAPI route allows. For example, it gave `gpt-6.2-sol` `272000` tokens while CLIProxyAPI allowed `500000`. CLIProxyAPI publishes `inputTokenLimit`, `outputTokenLimit`, and `supportedInputModalities` from its own model registry on `GET <root>/v1beta/models`, where `<root>` is the base URL without its trailing `/v1`. The model names after `models/` equal the `/v1/models` IDs, including prefixed and aliased ones.
+
+Discovery fetches that endpoint alongside `/v1/models` with the same headers and timeout, and persists the result as a separate CPA model limits snapshot next to the CPA model snapshot. A failed request, a non-2xx status, or a malformed payload never fails discovery; the provider keeps the last good limits snapshot, or uses none. Only positive integer limits are accepted.
+
+Per model, the precedence is: `modelOverrides`, then CLIProxyAPI limits, then the existing derivation (the Codex family table, models.dev, then Pi defaults). `inputTokenLimit` becomes `contextWindow`, `outputTokenLimit` becomes `maxTokens`, and `supportedInputModalities` becomes `input` (`["text", "image"]` when it lists `image`, otherwise `["text"]`). In `canonical` mode, explicit Codex caps still bound the route window. A generic GPT-6 fallback never caps a reported route limit. In `full` mode, the route limit takes precedence over the models.dev maximum. User overrides win in either mode. Discovery follows only same-origin redirects and saves limits only after accepting the primary model list. models.dev still supplies names, reasoning flags, costs, and every value the proxy omits, such as image models that publish no limits.
+
 ## Amendment: Client-versioned model capabilities
 
 When refreshing available models from `GET <baseUrl>/models`, the package also sends a best-effort `GET <baseUrl>/models?client_version=pi` request using the same client API key. This remains on the normal client models endpoint, not the Management API. Discovery keeps those models when the capability request returns a non-200 status, a plain OpenAI `{ data: [...] }` payload, invalid JSON, or times out. Caller cancellation still aborts discovery.
@@ -24,4 +33,4 @@ When the gateway returns `{ models: [...] }`, each entry's `supported_reasoning_
 
 - `supported_reasoning_levels` takes precedence for deriving `thinkingLevelMap` (and setting `reasoning: true`) whenever it contains at least one Pi effort level (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`). `off` maps to `"none"` if `"none"` is listed and `null` otherwise; unlisted Pi levels map to `null`. A list whose only recognized level is `none` sets `reasoning: false`. Its map sends `off` to `"none"` and every Pi effort to `null`. That map replaces a family map or a models.dev map. An empty `supported_reasoning_levels` array leaves `reasoning` and `thinkingLevelMap` to models.dev and defaults so budget-based models (such as Gemini 2.5) keep their existing reasoning behavior.
 - When `supported_reasoning_levels` is unavailable, both Claude and Gemini models derive `thinkingLevelMap` from models.dev `reasoning_options` (preferring the canonical provider entry), while Codex GPT models keep their hand-written family maps.
-- Gateway `context_window`, `max_tokens`, and `input_modalities` act as fallbacks when models.dev has no matching entry (or omits a field), leaving models.dev pricing, metadata aliases, and the Codex GPT canonical context-window rule unchanged.
+- Gateway `context_window`, `max_tokens`, and `input_modalities` fill fields missing from both the route limits and models.dev, leaving models.dev pricing, metadata aliases, and the Codex GPT canonical context-window rule unchanged.

@@ -15,6 +15,13 @@ const DEFAULT_MODELS = [
 
 let models = structuredClone(DEFAULT_MODELS);
 let modelsStatus = 200;
+let limitsStatus = 200;
+
+const LIMIT_FIELDS = ["inputTokenLimit", "outputTokenLimit", "supportedInputModalities"];
+
+function pickLimits(entry) {
+  return Object.fromEntries(LIMIT_FIELDS.filter((field) => entry[field] !== undefined).map((field) => [field, entry[field]]));
+}
 
 const CLIENT_CAPABILITY_FIELDS = [
   "supported_reasoning_levels",
@@ -35,7 +42,7 @@ function pickClientCapabilities(entry) {
 
 function openAiModel(model) {
   return Object.fromEntries(
-    Object.entries(model).filter(([field]) => !CLIENT_CAPABILITY_FIELDS.includes(field)),
+    Object.entries(model).filter(([field]) => !CLIENT_CAPABILITY_FIELDS.includes(field) && !LIMIT_FIELDS.includes(field)),
   );
 }
 
@@ -67,6 +74,7 @@ function readModelsPayload(raw) {
       ...(typeof entry.owned_by === "string" ? { owned_by: entry.owned_by } : {}),
       ...(typeof entry.created === "number" ? { created: entry.created } : {}),
       ...pickClientCapabilities(entry),
+      ...pickLimits(entry),
     };
   });
   return normalized;
@@ -167,6 +175,7 @@ const server = http.createServer((req, res) => {
       if (req.method === "POST" && url.pathname === "/__verify/reset") {
         models = structuredClone(DEFAULT_MODELS);
         modelsStatus = 200;
+        limitsStatus = 200;
         sendJson(res, 200, { data: models });
         return;
       }
@@ -174,6 +183,20 @@ const server = http.createServer((req, res) => {
         const parsed = JSON.parse(body || "{}");
         modelsStatus = Number(parsed.status ?? 200);
         sendJson(res, 200, { status: modelsStatus });
+        return;
+      }
+      if (req.method === "PUT" && url.pathname === "/__verify/limits-status") {
+        const parsed = JSON.parse(body || "{}");
+        limitsStatus = Number(parsed.status ?? 200);
+        sendJson(res, 200, { status: limitsStatus });
+        return;
+      }
+      if (req.method === "GET" && url.pathname === "/v1beta/models") {
+        if (limitsStatus !== 200) {
+          sendJson(res, limitsStatus, { error: { message: `forced status ${limitsStatus}` } });
+          return;
+        }
+        sendJson(res, 200, { models: models.map((model) => ({ name: `models/${model.id}`, ...pickLimits(model) })) });
         return;
       }
       if (req.method === "GET" && url.pathname === "/v1/models") {

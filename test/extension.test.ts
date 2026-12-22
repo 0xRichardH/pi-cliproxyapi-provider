@@ -51,6 +51,7 @@ test("extension registers provider with refreshModels capability", async () => {
         publish: async () => true,
       });
       assert.deepEqual(requestedUrls, [
+        "http://localhost:8317/v1beta/models",
         "http://localhost:8317/v1/models",
         "http://localhost:8317/v1/models?client_version=pi",
       ]);
