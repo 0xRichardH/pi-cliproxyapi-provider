@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { buildProviderModels } from "../src/provider.ts";
 import { anthropicBaseUrl, buildProviderRegistration } from "../src/registration.ts";
 import type { ProviderModelConfigLike } from "../src/types.ts";
 
@@ -78,28 +79,19 @@ function registrationForModels(models: ProviderModelConfigLike[]) {
   }, models);
 }
 
-test("defaults grammar tools only for GPT-6.3 Astra on Responses and respects explicit overrides", () => {
-  const astra: ProviderModelConfigLike = {
-    id: "gpt-6.3-astra",
-    name: "GPT-6.3 Astra",
-    api: "openai-responses",
-    reasoning: true,
-    input: ["text"],
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-    contextWindow: 272000,
-    maxTokens: 128000,
-  };
-  const models = registrationForModels([
-    astra,
-    { ...astra, api: "openai-completions" },
-    { ...astra, id: "gpt-6.2-astra" },
-    { ...astra, compat: { supportsOpenAIGrammarTools: false } },
-  ]).config.models!;
-
-  assert.deepEqual(models[0].compat, { supportsOpenAIGrammarTools: true, supportsStrictMode: false });
-  assert.deepEqual(models[1].compat, { supportsStrictMode: false });
-  assert.deepEqual(models[2].compat, { supportsStrictMode: false });
-  assert.deepEqual(models[3].compat, { supportsOpenAIGrammarTools: false, supportsStrictMode: false });
+test("advertises grammar tools for Codex Responses models including namespaced IDs and aliases", () => {
+  const ids = ["gpt-5.3-codex", "openai/gpt-5.4-mini", "custom-luna", "gpt-6.2-sol", "gpt-6.3-astra"];
+  const { models } = buildProviderModels(
+    [...ids, "gpt-4o"].map((id) => ({ id })),
+    { "openai/gpt-5.6-luna": { id: "openai/gpt-5.6-luna" } },
+    { "custom-luna": "openai/gpt-5.6-luna" },
+  );
+  const registered = registrationForModels(models).config.models ?? [];
+  for (const [index, id] of ids.entries()) {
+    assert.equal(registered[index]?.api, "openai-responses", id);
+    assert.deepEqual(registered[index]?.compat, { supportsOpenAIGrammarTools: true, supportsStrictMode: false }, id);
+  }
+  assert.deepEqual(registered[ids.length]?.compat, { supportsStrictMode: false });
 });
 
 function claudeModel(id: string, compat?: ProviderModelConfigLike["compat"]): ProviderModelConfigLike {

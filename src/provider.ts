@@ -70,6 +70,13 @@ function contextWindowForModel(
   return canonical;
 }
 
+function modelApiSettings(context: ModelApiContext): Pick<ProviderModelConfigLike, "api" | "compat"> {
+  const api = getModelApiOverride(context);
+  // Only Codex models select Responses here, including aliases resolved through metadata.
+  if (api === "openai-responses") return { api, compat: { supportsOpenAIGrammarTools: true } };
+  return api ? { api } : {};
+}
+
 function modelFromMetadata(
   cpaModel: CpaModel,
   metadata: ModelsDevMetadata,
@@ -83,13 +90,12 @@ function modelFromMetadata(
     catalog,
   };
   const capabilityOverrides = getModelCapabilityOverrides(capabilityContext);
-  const api = getModelApiOverride(capabilityContext);
 
   return {
     id: cpaModel.id,
     name: metadata.name ?? cpaModel.id,
     reasoning: capabilityOverrides.reasoning ?? metadata.reasoning ?? PI_MODEL_DEFAULTS.reasoning,
-    ...(api ? { api } : {}),
+    ...modelApiSettings(capabilityContext),
     ...(capabilityOverrides.thinkingLevelMap
       ? { thinkingLevelMap: capabilityOverrides.thinkingLevelMap }
       : {}),
@@ -111,14 +117,13 @@ function cloneModelDefaults(): typeof PI_MODEL_DEFAULTS {
 function defaultModel(cpaModel: CpaModel, gpt56ContextWindow: Gpt56ContextWindowMode): ProviderModelConfigLike {
   const modelContext = { availableModelId: cpaModel.id };
   const capabilityOverrides = getModelCapabilityOverrides(modelContext);
-  const api = getModelApiOverride(modelContext);
 
   return {
     id: cpaModel.id,
     name: cpaModel.id,
     ...cloneModelDefaults(),
     ...capabilityOverrides,
-    ...(api ? { api } : {}),
+    ...modelApiSettings(modelContext),
     contextWindow: contextWindowForModel(modelContext, undefined, gpt56ContextWindow),
   };
 }

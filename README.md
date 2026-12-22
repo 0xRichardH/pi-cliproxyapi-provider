@@ -214,7 +214,7 @@ Run `/cliproxyapi models` in Pi TUI mode to inspect the models in the current CP
 
 Only `reasoning`, `contextWindow`, and `maxTokens` are editable. Values are constrained to safe presets; choose `auto` to remove an override and restore the derived value after reload. API routing and compatibility stay provider-owned: Codex GPT models remain on `openai-responses` and Claude models on `anthropic-messages`, while the CLIProxyAPI workaround publishes `supportsStrictMode: false`.
 
-For `gpt-6.3-astra` on the Responses API, the provider advertises OpenAI grammar tools so Pi can send Code Mode source directly instead of wrapping it in JSON function arguments. This requires a CLIProxyAPI route that supports custom tool calls and their results.
+For models routed to Codex Responses (GPT-5.3 Codex, GPT-5.4–5.9 and GPT-6.x, including namespaced IDs and metadata aliases), the provider advertises OpenAI grammar tools so Pi can send Code Mode source directly instead of wrapping it in JSON function arguments. This requires a CLIProxyAPI route that supports custom tool calls and their results.
 
 For CPA Responses requests, the extension also applies the Codex-compatible function-tool wire contract used by `pi-codex-conversion`: each function tool explicitly carries `strict: null`. This preserves optional tool arguments such as `interactive_shell.listBackground` without replacing CPA authentication, transport, discovery, or streaming with the ChatGPT-backed `openai-codex-responses` provider.
 
