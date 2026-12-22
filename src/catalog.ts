@@ -1,6 +1,13 @@
-import { cpaModelsCachePath, discoveryHeaders, modelsDevCachePath } from "./discovery.ts";
+import { cpaModelLimitsCachePath, cpaModelsCachePath, discoveryHeaders, modelsDevCachePath } from "./discovery.ts";
 import { readCache, writeCache, type CacheEnvelope } from "./cache.ts";
-import { fetchCpaModels, parseCpaModelsCache, type CpaModel } from "./cpa.ts";
+import {
+  fetchCpaModelLimits,
+  fetchCpaModels,
+  parseCpaModelLimitsCache,
+  parseCpaModelsCache,
+  type CpaModel,
+  type CpaModelLimitsById,
+} from "./cpa.ts";
 import { fetchModelsDevCatalog, hasSourceProviderMetadata, parseModelsDevCatalog, readBundledModelsDevFallback } from "./models-dev.ts";
 import { buildProviderModels, type BuildProviderModelsResult } from "./provider.ts";
 import type { Gpt56ContextWindowMode } from "./settings.ts";
@@ -12,12 +19,16 @@ export type RefreshTarget = "models" | "metadata" | "all";
 export interface CatalogSnapshot {
   cpaModels: CpaModel[];
   cpaUpdatedAt?: number;
+  cpaLimits: CpaModelLimitsById;
+  cpaLimitsUpdatedAt?: number;
   metadata: ModelsDevCatalog;
   metadataUpdatedAt?: number;
   metadataSource: MetadataSource;
   gpt56ContextWindow: Gpt56ContextWindowMode;
   built: BuildProviderModelsResult;
 }
+
+type SnapshotSources = Omit<CatalogSnapshot, "gpt56ContextWindow" | "built">;
 
 export interface SourceRefreshResult {
   attempted: boolean;
@@ -52,11 +63,7 @@ function canonicalJson(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function sameCpaModels(left: CpaModel[], right: CpaModel[]): boolean {
-  return canonicalJson(left) === canonicalJson(right);
-}
-
-function sameMetadata(left: ModelsDevCatalog, right: ModelsDevCatalog): boolean {
+function sameJson(left: unknown, right: unknown): boolean {
   return canonicalJson(left) === canonicalJson(right);
 }
 
@@ -75,8 +82,17 @@ export class ProviderCatalog {
 
   async load(): Promise<CatalogSnapshot> {
     const cpaCache = await readCache(cpaModelsCachePath(this.options.config), parseCpaModelsCache);
+    const limitsCache = await readCache(cpaModelLimitsCachePath(this.options.config), parseCpaModelLimitsCache);
     const metadataSnapshot = await this.loadMetadata();
-    return this.setSnapshot(cpaCache?.data ?? [], cpaCache?.fetchedAt, metadataSnapshot.data, metadataSnapshot.fetchedAt, metadataSnapshot.source);
+    return this.setSnapshot({
+      cpaModels: cpaCache?.data ?? [],
+      cpaUpdatedAt: cpaCache?.fetchedAt,
+      cpaLimits: limitsCache?.data ?? {},
+      cpaLimitsUpdatedAt: limitsCache?.fetchedAt,
+      metadata: metadataSnapshot.data,
+      metadataUpdatedAt: metadataSnapshot.fetchedAt,
+      metadataSource: metadataSnapshot.source,
+    });
   }
 
   async refresh(
@@ -146,11 +162,7 @@ export class ProviderCatalog {
     signal?: AbortSignal,
   ): Promise<CatalogRefreshResult> {
     const current = this.snapshot ?? await this.load();
-    let cpaModels = current.cpaModels;
-    let cpaUpdatedAt = current.cpaUpdatedAt;
-    let metadata = current.metadata;
-    let metadataUpdatedAt = current.metadataUpdatedAt;
-    let metadataSource = current.metadataSource;
+    const sources: SnapshotSources = { ...current };
 
     const models: SourceRefreshResult = { attempted: target !== "metadata", updated: false, changed: false };
     const metadataResult: SourceRefreshResult = { attempted: target !== "models" && this.options.config.modelsDevEnabled, updated: false, changed: false };
@@ -162,22 +174,33 @@ export class ProviderCatalog {
         if (requiresKey && !apiKey) {
           throw new Error("CPA discovery requires a resolved credential");
         }
-        const fresh = await fetchCpaModels(
-          this.options.config.baseUrl,
-          discoveryHeaders(this.options.config, apiKey),
-          mode === "background" ? this.options.backgroundTimeoutMs ?? 2_000 : this.options.manualTimeoutMs ?? 10_000,
-          signal,
-        );
+        const headers = discoveryHeaders(this.options.config, apiKey);
+        const timeoutMs = mode === "background" ? this.options.backgroundTimeoutMs ?? 2_000 : this.options.manualTimeoutMs ?? 10_000;
+        const limitsRequest = fetchCpaModelLimits(this.options.config.baseUrl, headers, timeoutMs, signal).catch(() => undefined);
+        const fresh = await fetchCpaModels(this.options.config.baseUrl, headers, timeoutMs, signal);
         if (mode === "background" && current.cpaModels.length > 0 && fresh.length === 0) {
           throw new Error("CPA automatic discovery returned no models; retained the last successful snapshot");
         }
+        const limits = await limitsRequest;
+        signal?.throwIfAborted();
         const freshUpdatedAt = Date.now();
-        const changed = !sameCpaModels(current.cpaModels, fresh);
         await (this.options.writeSnapshot ?? writeCache)(cpaModelsCachePath(this.options.config), fresh, freshUpdatedAt);
-        cpaModels = fresh;
-        cpaUpdatedAt = freshUpdatedAt;
-        models.changed = changed;
+        sources.cpaModels = fresh;
+        sources.cpaUpdatedAt = freshUpdatedAt;
+        models.changed = !sameJson(current.cpaModels, fresh);
         models.updated = true;
+        signal?.throwIfAborted();
+        if (limits) {
+          try {
+            const limitsUpdatedAt = Date.now();
+            await (this.options.writeSnapshot ?? writeCache)(cpaModelLimitsCachePath(this.options.config), limits, limitsUpdatedAt);
+            sources.cpaLimits = limits;
+            sources.cpaLimitsUpdatedAt = limitsUpdatedAt;
+            models.changed ||= !sameJson(current.cpaLimits, limits);
+          } catch (error) {
+            if (signal?.aborted) throw signal.reason ?? error;
+          }
+        }
       } catch (error) {
         if (signal?.aborted) throw signal.reason ?? error;
         models.error = error;
@@ -188,11 +211,11 @@ export class ProviderCatalog {
       try {
         const fresh = await fetchModelsDevCatalog(this.options.manualTimeoutMs ?? 10_000, signal);
         const freshUpdatedAt = Date.now();
-        const changed = !sameMetadata(current.metadata, fresh);
+        const changed = !sameJson(current.metadata, fresh);
         await (this.options.writeSnapshot ?? writeCache)(modelsDevCachePath(), fresh, freshUpdatedAt);
-        metadata = fresh;
-        metadataUpdatedAt = freshUpdatedAt;
-        metadataSource = "cache";
+        sources.metadata = fresh;
+        sources.metadataUpdatedAt = freshUpdatedAt;
+        sources.metadataSource = "cache";
         metadataResult.changed = changed;
         metadataResult.updated = true;
       } catch (error) {
@@ -201,7 +224,7 @@ export class ProviderCatalog {
       }
     }
 
-    const snapshot = this.setSnapshot(cpaModels, cpaUpdatedAt, metadata, metadataUpdatedAt, metadataSource);
+    const snapshot = this.setSnapshot(sources);
     return { snapshot, models, metadata: metadataResult };
   }
 
@@ -214,27 +237,18 @@ export class ProviderCatalog {
     return { data: await readBundledModelsDevFallback(this.options.bundledModelsDevPath), source: "bundled" };
   }
 
-  private setSnapshot(
-    cpaModels: CpaModel[],
-    cpaUpdatedAt: number | undefined,
-    metadata: ModelsDevCatalog,
-    metadataUpdatedAt: number | undefined,
-    metadataSource: MetadataSource,
-  ): CatalogSnapshot {
+  private setSnapshot(sources: SnapshotSources): CatalogSnapshot {
     this.snapshot = {
-      cpaModels,
-      cpaUpdatedAt,
-      metadata,
-      metadataUpdatedAt,
-      metadataSource,
+      ...sources,
       gpt56ContextWindow: this.options.gpt56ContextWindow,
       built: buildProviderModels(
-        cpaModels,
-        metadata,
+        sources.cpaModels,
+        sources.metadata,
         this.options.config.modelAliases,
         this.options.gpt56ContextWindow,
         this.options.config.modelOverrides,
         this.options.config.metadataFallbackProvider,
+        sources.cpaLimits,
       ),
     };
     return this.snapshot;

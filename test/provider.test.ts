@@ -418,3 +418,61 @@ test("applies bounded user overrides without changing forced model API selection
   assert.equal(result.models[0].api, "openai-responses");
   assert.equal(result.models[0].thinkingLevelMap?.max, "max");
 });
+
+test("canonical Codex windows cap route limits while full mode uses the route limit", () => {
+  const routes = [{ id: "gpt-5.6-luna" }, { id: "gpt-5.5" }];
+  const limits = { "gpt-5.6-luna": { contextWindow: 921000 }, "gpt-5.5": { contextWindow: 128000 } };
+  const windows = (mode: "canonical" | "full") => buildProviderModels(routes, {}, {}, mode, {}, null, limits).models.map(m => m.contextWindow);
+  assert.deepEqual(windows("canonical"), [272000, 128000]);
+  assert.deepEqual(windows("full"), [921000, 128000]);
+});
+
+test("proxy limits win over generic fallbacks and overrides win over proxy limits", () => {
+  const solCatalog = {
+    "openai/gpt-6.2-sol": {
+      id: "openai/gpt-6.2-sol",
+      name: "GPT-6.2 Sol",
+      reasoning: true,
+      modalities: { input: ["text", "image"], output: ["text"] },
+      limit: { context: 1050000, output: 128000 },
+    },
+  };
+  const cpaModels = [
+    { id: "gpt-6.2-sol", owned_by: "openai" },
+    { id: "gpt-6.3-astra", owned_by: "openai" },
+    { id: "acme/unknown-local", owned_by: "acme" },
+  ];
+  const proxyLimits = {
+    "gpt-6.2-sol": { contextWindow: 500000, maxTokens: 64000 },
+    "gpt-6.3-astra": { contextWindow: 400000 },
+    "acme/unknown-local": { contextWindow: 200000, maxTokens: 32000, input: ["text", "image"] as ["text", "image"] },
+  };
+
+  for (const mode of ["canonical", "full"] as const) {
+    const result = buildProviderModels(cpaModels, solCatalog, {}, mode, {}, null, proxyLimits);
+    const [sol, astra, local] = result.models;
+    assert.equal(sol.contextWindow, 500000);
+    assert.equal(sol.maxTokens, 64000);
+    assert.deepEqual(sol.input, ["text", "image"]);
+    assert.equal(astra.contextWindow, 400000);
+    assert.equal(astra.maxTokens, PI_MODEL_DEFAULTS.maxTokens);
+    assert.equal(local.contextWindow, 200000);
+    assert.equal(local.maxTokens, 32000);
+    assert.deepEqual(local.input, ["text", "image"]);
+  }
+
+  const withoutProxy = buildProviderModels(cpaModels, solCatalog, {}, "canonical", {}, null);
+  assert.equal(withoutProxy.models[0].contextWindow, 272000);
+
+  const overridden = buildProviderModels(
+    cpaModels,
+    solCatalog,
+    {},
+    "canonical",
+    { "gpt-6.2-sol": { contextWindow: 256000, maxTokens: 16000 } },
+    null,
+    proxyLimits,
+  );
+  assert.equal(overridden.models[0].contextWindow, 256000);
+  assert.equal(overridden.models[0].maxTokens, 16000);
+});

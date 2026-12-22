@@ -102,6 +102,7 @@ function statusText(config: ReturnType<typeof loadConfig>, snapshot: CatalogSnap
     `Reasoning models: ${capabilityCount(snapshot, "reasoning")}`,
     `Image-capable models: ${capabilityCount(snapshot, "image")}`,
     `CPA snapshot: ${age(snapshot.cpaUpdatedAt)}`,
+    `CPA model limits: ${snapshot.cpaLimitsUpdatedAt === undefined ? "missing" : `${Object.keys(snapshot.cpaLimits).length} models, ${age(snapshot.cpaLimitsUpdatedAt)}`}`,
     `models.dev metadata: ${snapshot.metadataSource}${snapshot.metadataUpdatedAt ? `, ${age(snapshot.metadataUpdatedAt)}` : ""}`,
     `Codex GPT context window: ${snapshot.gpt56ContextWindow === "full" ? "full models.dev limit" : "canonical family defaults"}`,
   ].join("\n");

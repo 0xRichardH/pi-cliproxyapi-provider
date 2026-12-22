@@ -21,7 +21,7 @@ A model ID returned by the model discovery endpoint. The package registers every
 _Avoid_: Supported model, known model
 
 **model metadata**:
-Capability, limit, modality, and cost facts about a model. The package gets model metadata from models.dev and explicit config, not from CLIProxyAPI discovery.
+Capability, limit, modality, and cost facts about a model. The package gets model metadata from models.dev and explicit config. CPA model limits take precedence over models.dev for context window, output limit, and image input.
 _Avoid_: Model config, model data
 
 **metadata alias**:
@@ -35,6 +35,10 @@ _Avoid_: models.dev model, alias model
 **CPA model snapshot**:
 The last successful response from the model discovery endpoint. Startup registers it immediately, then attempts a short background refresh and dynamically updates the provider when availability changes.
 _Avoid_: Provider cache, model metadata cache
+
+**CPA model limits**:
+The context window, output limit, and input modalities that the CLIProxyAPI instance reports for each available model on its Gemini-format `GET <root>/v1beta/models` client endpoint. They are fetched with the CPA model snapshot and use the same API key. When the endpoint fails, the last successful CPA model limits stay in use.
+_Avoid_: Management API, proxy metadata
 
 **model metadata snapshot**:
 The persisted `models.dev/models.json` catalog. It does not expire automatically and changes only through an explicit refresh. When no snapshot exists, startup uses the bundled snapshot.

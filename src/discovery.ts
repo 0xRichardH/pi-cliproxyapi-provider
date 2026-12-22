@@ -6,6 +6,10 @@ export function cpaModelsCachePath(config: CpaProviderConfig): string {
   return join(cacheDir(), providerCacheKey(config), "cpa-models.json");
 }
 
+export function cpaModelLimitsCachePath(config: CpaProviderConfig): string {
+  return join(cacheDir(), providerCacheKey(config), "cpa-model-limits.json");
+}
+
 export function modelsDevCachePath(): string {
   // Keep provider-catalog metadata separate from the former lab-level
   // models.json cache, which omitted provider pricing.

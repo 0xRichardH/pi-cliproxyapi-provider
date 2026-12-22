@@ -32,7 +32,6 @@ const CODEX_CONTEXT_WINDOWS: ReadonlyArray<{ pattern: RegExp; contextWindow: num
   { pattern: GPT_5_6_CYBER_MODEL, contextWindow: 400000 },
   { pattern: GPT_5_6_MODEL, contextWindow: 272000 },
   { pattern: GPT_6_1_MODEL, contextWindow: 500000 },
-  { pattern: GPT_6_MODEL, contextWindow: 272000 },
 ];
 
 function modelName(id: string): string {
