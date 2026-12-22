@@ -32,6 +32,10 @@ export function normalizeProviderModels(
     // rewrite destroys optional argument semantics for multi-mode extension
     // tools. Keep each model's API selection and disable only that rewrite.
     compat: {
+      // Code Mode can send source directly on this verified route instead of JSON-escaping it.
+      ...(model.api === "openai-responses" && model.id === "gpt-6.3-astra"
+        ? { supportsOpenAIGrammarTools: true }
+        : {}),
       ...model.compat,
       supportsStrictMode: false,
       // Anthropic Messages models use the same adaptive thinking path pi uses

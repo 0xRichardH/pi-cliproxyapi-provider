@@ -78,6 +78,30 @@ function registrationForModels(models: ProviderModelConfigLike[]) {
   }, models);
 }
 
+test("defaults grammar tools only for GPT-6.3 Astra on Responses and respects explicit overrides", () => {
+  const astra: ProviderModelConfigLike = {
+    id: "gpt-6.3-astra",
+    name: "GPT-6.3 Astra",
+    api: "openai-responses",
+    reasoning: true,
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 272000,
+    maxTokens: 128000,
+  };
+  const models = registrationForModels([
+    astra,
+    { ...astra, api: "openai-completions" },
+    { ...astra, id: "gpt-6.2-astra" },
+    { ...astra, compat: { supportsOpenAIGrammarTools: false } },
+  ]).config.models!;
+
+  assert.deepEqual(models[0].compat, { supportsOpenAIGrammarTools: true, supportsStrictMode: false });
+  assert.deepEqual(models[1].compat, { supportsStrictMode: false });
+  assert.deepEqual(models[2].compat, { supportsStrictMode: false });
+  assert.deepEqual(models[3].compat, { supportsOpenAIGrammarTools: false, supportsStrictMode: false });
+});
+
 function claudeModel(id: string, compat?: ProviderModelConfigLike["compat"]): ProviderModelConfigLike {
   return {
     id,
