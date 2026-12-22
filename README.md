@@ -75,7 +75,7 @@ CLIPROXYAPI_METADATA_FALLBACK_PROVIDER
 
 Set `CLIPROXYAPI_METADATA_FALLBACK_PROVIDER=none` to disable unresolved-model metadata fallback.
 
-Project config supports `metadataFallbackProvider`, metadata aliases, and bounded per-model overrides. Set `metadataFallbackProvider` to `null` or `"none"` to disable fallback. Connection and auth settings such as `baseUrl`, `providerName`, `authRequired`, `authHeader`, and `headers` must be set in global config or environment variables.
+Project config supports `metadataFallbackProvider`, metadata aliases, grammar tool routes, and bounded per-model overrides. Set `metadataFallbackProvider` to `null` or `"none"` to disable fallback. Connection and auth settings such as `baseUrl`, `providerName`, `authRequired`, `authHeader`, and `headers` must be set in global config or environment variables.
 
 ### Model limits from CLIProxyAPI
 
@@ -205,7 +205,7 @@ Add project aliases manually to:
 .pi/pi-cliproxyapi-provider/config.json
 ```
 
-Project config reads `metadataFallbackProvider`, `modelAliases`, and `modelOverrides`; other fields are ignored.
+Project config reads `metadataFallbackProvider`, `modelAliases`, `modelOverrides`, and `grammarToolModels`. Other fields are ignored. A project `grammarToolModels` list replaces the global list.
 
 ```json
 {
@@ -219,7 +219,8 @@ Project config reads `metadataFallbackProvider`, `modelAliases`, and `modelOverr
       "contextWindow": 512000,
       "maxTokens": 32768
     }
-  }
+  },
+  "grammarToolModels": ["gpt-6.3-astra"]
 }
 ```
 
@@ -228,6 +229,8 @@ Project config reads `metadataFallbackProvider`, `modelAliases`, and `modelOverr
 Run `/cliproxyapi models` in Pi TUI mode to inspect the models in the current CPA snapshot. The selector shows the effective API, reasoning mode, and context window. The detail view also shows input modalities, cost, thinking levels, and the compatibility values that Pi will publish.
 
 Only `reasoning`, `contextWindow`, and `maxTokens` are editable. Values are constrained to safe presets; choose `auto` to remove an override and restore the derived value after reload. API routing and compatibility stay provider-owned: Codex GPT models remain on `openai-responses` and Claude models on `anthropic-messages`, while the CLIProxyAPI workaround publishes `supportsStrictMode: false`.
+
+Pi uses function tools by default. To send grammar-constrained custom tools, list exact CLIProxyAPI route IDs in `grammarToolModels` in global or project config. Enable only Responses routes that accept custom calls, streamed arguments and tool results. The provider checks the ID sent to the proxy, so metadata targets and prefixes do not grant support to aliases. Chat and Anthropic routes ignore the list. An empty project list clears the global selection.
 
 For CPA Responses requests, the extension also applies the Codex-compatible function-tool wire contract used by `pi-codex-conversion`: each function tool explicitly carries `strict: null`. This preserves optional tool arguments such as `interactive_shell.listBackground` without replacing CPA authentication, transport, discovery, or streaming with the ChatGPT-backed `openai-codex-responses` provider.
 

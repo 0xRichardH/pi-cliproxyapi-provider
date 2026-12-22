@@ -274,3 +274,63 @@ test("runtime offline refreshModels loads caches when no snapshot exists yet", a
   assert.equal(loads, 1);
   assert.equal(models[0].id, "cached");
 });
+
+test("refreshModels publishes grammar tools only for opted-in Responses route ids", async () => {
+  function withApi(id: string, api?: string, grammar = false) {
+    const model = snapshot(id).built.models[0];
+    if (api) model.api = api;
+    if (grammar) model.compat = { supportsOpenAIGrammarTools: true };
+    return model;
+  }
+
+  const offline = snapshot("listed-responses");
+  offline.built.models = [
+    withApi("listed-responses", "openai-responses"),
+    withApi("alias-route", "openai-responses", true),
+    withApi("listed-chat", undefined, true),
+  ];
+  const network = snapshot("listed-responses");
+  network.built.models = [
+    withApi("listed-responses", "openai-responses"),
+    withApi("other-responses", "openai-responses"),
+  ];
+
+  let refreshed = false;
+  const catalog = {
+    current: () => offline,
+    load: async () => offline,
+    refresh: async () => {
+      refreshed = true;
+      return {
+        snapshot: network,
+        models: { attempted: true, updated: true, changed: true },
+        metadata: { attempted: false, updated: false, changed: false },
+      };
+    },
+  };
+  const runtime = new ProviderRuntime({
+    pi: { registerProvider: () => {} } as any,
+    config: { ...config, grammarToolModels: ["listed-responses", "listed-chat"] },
+    catalog: catalog as any,
+  });
+
+  const cached = await runtime.refreshModels(refreshContext({ allowNetwork: false }));
+  assert.equal(refreshed, false);
+  const cachedById = new Map(cached.map((model) => [model.id, model]));
+  assert.equal(cachedById.get("listed-responses")?.api, "openai-responses");
+  assert.equal(cachedById.get("listed-responses")?.compat?.supportsOpenAIGrammarTools, true);
+  assert.equal(cachedById.get("listed-responses")?.compat?.supportsStrictMode, false);
+  assert.equal(cachedById.get("alias-route")?.compat?.supportsOpenAIGrammarTools, undefined);
+  assert.equal(cachedById.get("alias-route")?.compat?.supportsStrictMode, false);
+  assert.equal(cachedById.get("listed-chat")?.api, undefined);
+  assert.equal(cachedById.get("listed-chat")?.compat?.supportsOpenAIGrammarTools, undefined);
+  assert.equal(cachedById.get("listed-chat")?.compat?.supportsStrictMode, false);
+
+  const fresh = await runtime.refreshModels(refreshContext());
+  const freshById = new Map(fresh.map((model) => [model.id, model]));
+  assert.equal(freshById.get("listed-responses")?.compat?.supportsOpenAIGrammarTools, true);
+  assert.equal(freshById.get("listed-responses")?.compat?.supportsStrictMode, false);
+  assert.equal(freshById.get("other-responses")?.api, "openai-responses");
+  assert.equal(freshById.get("other-responses")?.compat?.supportsOpenAIGrammarTools, undefined);
+  assert.equal(freshById.get("other-responses")?.compat?.supportsStrictMode, false);
+});

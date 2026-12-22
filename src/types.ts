@@ -28,6 +28,7 @@ export interface CpaProviderConfig {
   metadataFallbackProvider: string | null;
   modelAliases: Record<string, string>;
   modelOverrides: ProviderModelOverrides;
+  grammarToolModels?: readonly string[];
 }
 
 export interface ModelsDevReasoningOption {

@@ -206,7 +206,13 @@ export function registerCliproxyapiCommand(pi: ExtensionAPI, runtime?: ProviderR
         return;
       }
       if (subcommand === "models") {
-        await openModelInspector(ctx, catalog, config.modelOverrides, loadProviderSettings(ctx.cwd).showStrictMode);
+        await openModelInspector(
+          ctx,
+          catalog,
+          config.modelOverrides,
+          loadProviderSettings(ctx.cwd).showStrictMode,
+          config.grammarToolModels,
+        );
         return;
       }
     },

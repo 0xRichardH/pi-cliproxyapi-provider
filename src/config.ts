@@ -24,6 +24,7 @@ export const DEFAULT_CONFIG: CpaProviderConfig = {
   metadataFallbackProvider: "openrouter",
   modelAliases: {},
   modelOverrides: {},
+  grammarToolModels: [],
 };
 
 export function globalConfigPath(): string {
@@ -54,11 +55,24 @@ function normalizeMetadataFallbackProvider(value: string | null): string | null 
   return value?.trim().toLowerCase() === "none" ? null : value;
 }
 
+function parseGrammarToolModels(value: unknown, path: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`grammarToolModels must be an array of exact route ids in config file: ${path}`);
+  }
+  return value.map((entry) => {
+    if (typeof entry !== "string" || entry.trim() === "" || entry !== entry.trim()) {
+      throw new Error(`grammarToolModels entries must be non-empty exact route ids in config file: ${path}`);
+    }
+    return entry;
+  });
+}
+
 function normalizeConfig(config: CpaProviderConfig): CpaProviderConfig {
   return {
     ...config,
     authHeader: config.authRequired ? config.authHeader : false,
     metadataFallbackProvider: normalizeMetadataFallbackProvider(config.metadataFallbackProvider),
+    grammarToolModels: [...(config.grammarToolModels ?? [])],
   };
 }
 
@@ -70,6 +84,7 @@ function safeProjectConfig(projectConfig?: ConfigLayer): ConfigLayer | undefined
       : {}),
     ...(projectConfig.modelAliases !== undefined ? { modelAliases: projectConfig.modelAliases } : {}),
     ...(projectConfig.modelOverrides !== undefined ? { modelOverrides: projectConfig.modelOverrides } : {}),
+    ...(projectConfig.grammarToolModels !== undefined ? { grammarToolModels: projectConfig.grammarToolModels } : {}),
   };
 }
 
@@ -111,8 +126,15 @@ function projectConfigLayer(value: unknown, path: string): ConfigLayer {
   const modelOverrides = record.modelOverrides === undefined
     ? undefined
     : parseModelOverrides(record.modelOverrides, "project");
+  const grammarToolModels = record.grammarToolModels === undefined
+    ? undefined
+    : parseGrammarToolModels(record.grammarToolModels, path);
 
-  return safeProjectConfig({ ...record, ...(modelOverrides ? { modelOverrides } : {}) } as ConfigLayer) ?? {};
+  return safeProjectConfig({
+    ...record,
+    ...(modelOverrides ? { modelOverrides } : {}),
+    ...(grammarToolModels !== undefined ? { grammarToolModels } : {}),
+  } as ConfigLayer) ?? {};
 }
 
 function mergeLayer(base: CpaProviderConfig, layer?: ConfigLayer): CpaProviderConfig {
@@ -294,8 +316,15 @@ function validateConfigLayer(value: unknown, path: string): ConfigLayer {
   const modelOverrides = record.modelOverrides === undefined
     ? undefined
     : parseModelOverrides(record.modelOverrides, "global");
+  const grammarToolModels = record.grammarToolModels === undefined
+    ? undefined
+    : parseGrammarToolModels(record.grammarToolModels, path);
 
-  return { ...record, ...(modelOverrides ? { modelOverrides } : {}) } as ConfigLayer;
+  return {
+    ...record,
+    ...(modelOverrides ? { modelOverrides } : {}),
+    ...(grammarToolModels !== undefined ? { grammarToolModels } : {}),
+  } as ConfigLayer;
 }
 
 export function readConfigFile(path: string): ConfigLayer | undefined {

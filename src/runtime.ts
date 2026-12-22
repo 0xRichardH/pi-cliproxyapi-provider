@@ -43,6 +43,7 @@ export class ProviderRuntime {
       return normalizeProviderModels(
         snapshot.built.models.length > 0 ? snapshot.built.models : buildUnavailableProviderModels(),
         this.options.config.baseUrl,
+        this.options.config.grammarToolModels,
       );
     }
     const mode = context.force ? "manual" : "background";
@@ -59,6 +60,7 @@ export class ProviderRuntime {
         ? result.snapshot.built.models
         : buildUnavailableProviderModels(),
       this.options.config.baseUrl,
+      this.options.config.grammarToolModels,
     );
   }
 

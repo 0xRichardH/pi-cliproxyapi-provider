@@ -216,3 +216,68 @@ test("rejects malformed config values with actionable errors", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("defaults grammar tool routes to an empty list", () => {
+  assert.deepEqual(mergeConfigLayers(undefined, undefined, {}).grammarToolModels, []);
+});
+
+test("reads exact grammar tool route ids and lets a project list replace the global list", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-cpa-grammar-tools-"));
+  const globalPath = join(dir, "global.json");
+  const projectPath = join(dir, "project.json");
+  const emptyPath = join(dir, "empty.json");
+
+  try {
+    await writeFile(globalPath, JSON.stringify({
+      grammarToolModels: ["gpt-6.3-astra", "openai/gpt-5.4-mini"],
+    }));
+    await writeFile(projectPath, JSON.stringify({
+      baseUrl: "https://ignored.example/v1",
+      grammarToolModels: ["custom-luna"],
+      modelAliases: { local: "openai/local" },
+    }));
+    await writeFile(emptyPath, JSON.stringify({ grammarToolModels: [] }));
+
+    const global = readConfigFile(globalPath);
+    assert.deepEqual(global?.grammarToolModels, ["gpt-6.3-astra", "openai/gpt-5.4-mini"]);
+    assert.deepEqual(mergeConfigLayers(global, undefined, {}).grammarToolModels, [
+      "gpt-6.3-astra",
+      "openai/gpt-5.4-mini",
+    ]);
+
+    const project = mergeConfigLayers(global, readProjectConfigFile(projectPath), {});
+    assert.deepEqual(project.grammarToolModels, ["custom-luna"]);
+    assert.equal(project.baseUrl, DEFAULT_CONFIG.baseUrl);
+    assert.deepEqual(project.modelAliases, { local: "openai/local" });
+    assert.deepEqual(
+      mergeConfigLayers(global, readProjectConfigFile(emptyPath), {}).grammarToolModels,
+      [],
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("rejects grammar tool config that is not a list of exact route ids", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-cpa-grammar-tools-invalid-"));
+  const path = join(dir, "config.json");
+
+  try {
+    for (const grammarToolModels of [
+      "gpt-6.3-astra",
+      [""],
+      [" "],
+      [" gpt-6.3-astra"],
+      ["gpt-6.3-astra "],
+      [1],
+      [null],
+      { "gpt-6.3-astra": true },
+    ]) {
+      await writeFile(path, JSON.stringify({ grammarToolModels }));
+      assert.throws(() => readConfigFile(path), /grammarToolModels/);
+      assert.throws(() => readProjectConfigFile(path), /grammarToolModels/);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
