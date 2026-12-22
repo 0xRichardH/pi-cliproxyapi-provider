@@ -328,6 +328,8 @@ test("a failing /v1beta/models keeps discovery working and retains the last prox
     await instance.load();
     const originalFetch = globalThis.fetch;
     const limitsResponses = [
+      Response.json({ models: [null, {}] }),
+      new Response(null, { status: 503 }),
       new Response("not found", { status: 404, statusText: "Not Found" }),
       new Response(JSON.stringify({ data: [] }), { status: 200 }),
     ];
@@ -336,7 +338,7 @@ test("a failing /v1beta/models keeps discovery working and retains the last prox
       return new Response(JSON.stringify({ data: [{ id: "gpt-6.2-sol", owned_by: "openai" }, { id: "fresh" }] }), { status: 200 });
     }) as typeof fetch;
     try {
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      while (limitsResponses.length) {
         const result = await instance.refresh("models", "manual");
         assert.equal(result.models.error, undefined);
         assert.equal(result.models.updated, true);
@@ -360,3 +362,41 @@ test("caches without a proxy limits snapshot fall back to the Codex table", asyn
     assert.equal(snapshot.built.models[0].contextWindow, 272000);
   });
 });
+
+for (const failure of ["unavailable", "empty", "cancelled"]) {
+  test(`a primary refresh marked ${failure} leaves proxy limits unchanged on disk and in memory`, async () => {
+    await withTempHome(async (_home, fallback) => {
+      const previous = { "gpt-6.2-sol": { contextWindow: 500000 } };
+      await writeCache(cpaModelsCachePath(config), [{ id: "gpt-6.2-sol" }]);
+      await writeCache(cpaModelLimitsCachePath(config), previous, 1111);
+      const instance = catalog(fallback);
+      await instance.load();
+      const original = globalThis.fetch;
+      const caller = new AbortController();
+      globalThis.fetch = (async (url) => {
+        if (String(url).endsWith("/v1beta/models")) {
+          return Response.json({ models: [{ name: "models/gpt-6.2-sol", inputTokenLimit: 600000 }] });
+        }
+        if (failure === "cancelled") caller.abort(new Error("cancelled"));
+        return failure === "unavailable" ? new Response(null, { status: 503 }) : Response.json({ data: [] });
+      }) as typeof fetch;
+      try {
+        const pending = instance.refresh("models", "background", undefined, caller.signal);
+        if (failure === "cancelled") await assert.rejects(pending, /cancelled/);
+        else {
+          const result = await pending;
+          assert.ok(result.models.error);
+          assert.equal(result.models.updated, false);
+          assert.equal(result.models.changed, false);
+        }
+        for (const snapshot of [instance.current(), await catalog(fallback).load()]) {
+          assert.deepEqual(snapshot?.cpaLimits, previous);
+          assert.equal(snapshot?.cpaLimitsUpdatedAt, 1111);
+          assert.equal(snapshot?.built.models[0].contextWindow, 500000);
+        }
+      } finally {
+        globalThis.fetch = original;
+      }
+    });
+  });
+}
